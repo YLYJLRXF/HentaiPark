@@ -85,6 +85,7 @@ enum InstalledSources {
   @State private var hidden = Set<String>()
   @State private var failed = false
   @State private var retry = 0
+  @State private var query = ""
 
   var body: some View {
     if managing, let library = InstalledSources.library {
@@ -98,40 +99,8 @@ enum InstalledSources {
         tr: tr, startInSearch: searchOnly
       ) { self.chosen = nil; searchOnly = false }.id(chosen.id)
     } else {
-      VStack(alignment: .leading) {
-        HStack {
-          Button(tr("返回"), action: close)
-          Text(tr("全部站点")).font(.headline)
-          Spacer()
-          Button(tr("站点管理")) { managing = true }
-        }.padding()
-        if failed {
-          Button(tr("站点加载失败，请重试")) { retry += 1 }.padding()
-        } else if let sites {
-          if sites.isEmpty { Text(tr("暂无内容")).padding() }
-          List(displayOrder.ordered(sites)) { site in
-            Button {
-              searchOnly = false; chosen = site
-            } label: {
-              VStack(alignment: .leading) {
-                Text(site.name ?? site.key)
-                if site.unavailable == true { Text(tr("站点加载失败，请重试")).font(.caption) }
-              }
-            }.contextMenu {
-              Button(tr("站点设置")) { options = site }
-              if site.search == true { Button(tr("搜索")) { searchOnly = true; chosen = site } }
-              Toggle(tr("显示该站点的作品并自动加载"), isOn: Binding(get: { !hidden.contains(site.key) }, set: { value in
-                Task {
-                  do { hidden = Set(try await session.setHomeSite(site.key, visible: value)) }
-                  catch { failed = true }
-                }
-              }))
-            }
-          }
-        } else {
-          ProgressView().frame(maxWidth: .infinity)
-        }
-      }.onReceive(NotificationCenter.default.publisher(for: .parkHomeSiteVisibilityChanged)) { _ in
+      directoryContent
+        .onReceive(NotificationCenter.default.publisher(for: .parkHomeSiteVisibilityChanged)) { _ in
         retry += 1
       }.task(id: retry) {
         failed = false
@@ -148,6 +117,174 @@ enum InstalledSources {
       }
     }
   }
+
+  @ViewBuilder private var directoryContent: some View {
+    #if os(macOS)
+    ScrollView {
+      VStack(alignment: .leading, spacing: 18) {
+        DesktopPageHeader(tr("全部站点"), subtitle: tr("浏览已安装的内容站点"), symbol: "square.grid.2x2") {
+          HStack(spacing: 8) {
+            Button(tr("站点管理")) { managing = true }
+              .buttonStyle(.desktopSecondary)
+            Button(tr("返回"), action: close)
+              .buttonStyle(.desktopSecondary)
+          }
+        }
+
+        DesktopSearchField(placeholder: tr("搜索站点"), text: $query)
+
+        if failed {
+          DesktopEmptyState(symbol: "exclamationmark.triangle", title: "站点加载失败，请重试",
+                            detail: "检查网络或应用设置后重试。", actionTitle: "重试", action: { retry += 1 }, tr: tr)
+        } else if let sites {
+          let visible = displayOrder.ordered(sites).filter {
+            query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+              || ($0.name ?? $0.key).localizedCaseInsensitiveContains(query)
+          }
+          HStack(alignment: .firstTextBaseline) {
+            Text(tr("{value0} 个站点").replacingOccurrences(of: "{value0}", with: String(visible.count)))
+              .font(.system(size: 12))
+              .foregroundStyle(.secondary)
+            Spacer()
+          }
+          if visible.isEmpty {
+            DesktopEmptyState(symbol: "square.grid.2x2", title: "没有匹配的站点",
+                              detail: "换个关键词再试。", tr: tr)
+          } else {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 250, maximum: 360), spacing: 12, alignment: .top)],
+                      alignment: .leading, spacing: 12) {
+              ForEach(visible) { site in
+                siteCard(site)
+              }
+            }
+          }
+        } else {
+          ProgressView().frame(maxWidth: .infinity).padding(.vertical, 60)
+        }
+      }
+      .frame(maxWidth: 1180, alignment: .leading)
+      .padding(.horizontal, 28)
+      .padding(.top, 24)
+      .padding(.bottom, 40)
+      .frame(maxWidth: .infinity, alignment: .top)
+    }
+    #else
+    VStack(alignment: .leading) {
+      HStack {
+        Button(tr("返回"), action: close)
+        Text(tr("全部站点")).font(.headline)
+        Spacer()
+        Button(tr("站点管理")) { managing = true }
+      }.padding()
+      if failed {
+        Button(tr("站点加载失败，请重试")) { retry += 1 }.padding()
+      } else if let sites {
+        if sites.isEmpty { Text(tr("暂无内容")).padding() }
+        List(displayOrder.ordered(sites)) { site in
+          Button {
+            searchOnly = false; chosen = site
+          } label: {
+            VStack(alignment: .leading) {
+              Text(site.name ?? site.key)
+              if site.unavailable == true { Text(tr("站点加载失败，请重试")).font(.caption) }
+            }
+          }.contextMenu {
+            Button(tr("站点设置")) { options = site }
+            if site.search == true { Button(tr("搜索")) { searchOnly = true; chosen = site } }
+            Toggle(tr("显示该站点的作品并自动加载"), isOn: Binding(get: { !hidden.contains(site.key) }, set: { value in
+              Task {
+                do { hidden = Set(try await session.setHomeSite(site.key, visible: value)) }
+                catch { failed = true }
+              }
+            }))
+          }
+        }
+      } else {
+        ProgressView().frame(maxWidth: .infinity)
+      }
+    }
+    #endif
+  }
+
+  #if os(macOS)
+  private func siteCard(_ site: InstalledSite) -> some View {
+    Button {
+      searchOnly = false; chosen = site
+    } label: {
+      HStack(alignment: .top, spacing: 12) {
+        ZStack {
+          RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .fill(Color.accentColor.opacity(site.unavailable == true ? 0.06 : 0.11))
+          Image(systemName: site.unavailable == true ? "exclamationmark.triangle" : "globe.asia.australia")
+            .font(.system(size: 16, weight: .medium))
+            .foregroundStyle(site.unavailable == true ? Color.secondary : Color.accentColor)
+        }
+        .frame(width: 38, height: 38)
+
+        VStack(alignment: .leading, spacing: 5) {
+          HStack(spacing: 6) {
+            Text(site.name ?? site.key)
+              .font(.system(size: 14, weight: .semibold, design: .serif))
+              .foregroundStyle(.primary)
+              .lineLimit(1)
+            if site.unavailable == true {
+              DesktopStatusPill(text: tr("不可用"), color: .orange)
+            }
+          }
+          Text(site.category.flatMap { id in
+            appleCategoryOptions.first { $0.id == id }?.label
+          }.map(tr) ?? site.key)
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
+            .lineLimit(2)
+          HStack(spacing: 6) {
+            if site.search == true {
+              DesktopStatusPill(text: tr("搜索"))
+            }
+            if site.detail {
+              DesktopStatusPill(text: tr("详情"))
+            }
+            if !hidden.isEmpty && hidden.contains(site.key) {
+              DesktopStatusPill(text: tr("首页隐藏"), color: .orange)
+            }
+            if let elapsed = displayOrder.elapsed[site.id] {
+              Text("\(Int((elapsed * 1000).rounded())) ms")
+                .font(.system(size: 10).monospacedDigit())
+                .foregroundStyle(.tertiary)
+            }
+          }
+        }
+        Spacer(minLength: 0)
+        Image(systemName: "chevron.right")
+          .font(.system(size: 9, weight: .semibold))
+          .foregroundStyle(.tertiary)
+          .padding(.top, 13)
+      }
+      .padding(14)
+      .frame(maxWidth: .infinity, minHeight: 100, alignment: .leading)
+      .background(
+        RoundedRectangle(cornerRadius: 14, style: .continuous)
+          .fill(Color(nsColor: .controlBackgroundColor))
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: 14, style: .continuous)
+          .stroke(Color.primary.opacity(0.07), lineWidth: 1)
+      )
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .contextMenu {
+      Button(tr("站点设置")) { options = site }
+      if site.search == true { Button(tr("搜索")) { searchOnly = true; chosen = site } }
+      Toggle(tr("显示该站点的作品并自动加载"), isOn: Binding(get: { !hidden.contains(site.key) }, set: { value in
+        Task {
+          do { hidden = Set(try await session.setHomeSite(site.key, visible: value)) }
+          catch { failed = true }
+        }
+      }))
+    }
+  }
+  #endif
 }
 
 @MainActor struct ReferenceDirectory: View {
@@ -171,6 +308,66 @@ enum InstalledSources {
       SourceResults(session: session, library: library, site: source, locale: locale, incognito: incognito,
                     tr: tr, referenceDomain: domain) { self.source = nil }
     } else {
+      #if os(macOS)
+      ScrollView {
+        VStack(alignment: .leading, spacing: 18) {
+          DesktopPageHeader(tr("搜索作品资料"),
+                            subtitle: tr(domain == "jav" ? "按番号、作品名或演员检索资料站" : "按作品名、标签或作者检索资料站"),
+                            symbol: "doc.text.magnifyingglass") {
+            Button(tr("返回"), action: back)
+              .buttonStyle(.desktopSecondary)
+          }
+          DesktopSearchField(placeholder: tr(domain == "jav" ? "搜索番号、作品名或演员" : "搜索作品名、标签或作者"),
+                             text: $input, submitTitle: tr("搜索")) {
+            submit()
+          }
+          .accessibilityIdentifier("reference-keyword")
+          DesktopSectionHeader(title: "资料站点", detail: tr("{value0} 个站点").replacingOccurrences(of: "{value0}", with: String(sites.count)), tr: tr)
+          LazyVGrid(columns: [GridItem(.adaptive(minimum: 240, maximum: 340), spacing: 12, alignment: .top)],
+                    alignment: .leading, spacing: 12) {
+            ForEach(sites) { site in
+              Button {
+                source = site
+              } label: {
+                HStack(spacing: 12) {
+                  ZStack {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                      .fill(Color.accentColor.opacity(0.1))
+                    Image(systemName: "doc.text")
+                      .font(.system(size: 15, weight: .medium))
+                      .foregroundStyle(Color.accentColor)
+                  }
+                  .frame(width: 34, height: 34)
+                  Text(site.name ?? site.key)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.primary)
+                  Spacer(minLength: 0)
+                  Image(systemName: "chevron.right")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                }
+                .padding(13)
+                .background(
+                  RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .fill(Color(nsColor: .controlBackgroundColor))
+                )
+                .overlay(
+                  RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(Color.primary.opacity(0.07), lineWidth: 1)
+                )
+                .contentShape(Rectangle())
+              }
+              .buttonStyle(.plain)
+            }
+          }
+        }
+        .frame(maxWidth: 980, alignment: .leading)
+        .padding(.horizontal, 28)
+        .padding(.top, 24)
+        .padding(.bottom, 40)
+        .frame(maxWidth: .infinity, alignment: .top)
+      }
+      #else
       VStack(alignment: .leading) {
         HStack { Button(tr("返回"), action: back); Text(tr("搜索作品资料")).font(.headline) }
         HStack {
@@ -180,6 +377,7 @@ enum InstalledSources {
         }
         List(sites) { site in Button(site.name ?? site.key) { source = site } }
       }.padding()
+      #endif
     }
   }
 
@@ -236,8 +434,12 @@ enum InstalledSources {
   @State private var confirm = false
   @State private var categories = false
   @State private var measuring = false
+  @State private var query = ""
 
   var body: some View {
+    #if os(macOS)
+    desktopBody
+    #else
     VStack(alignment: .leading) {
       HStack {
         Button(tr("返回"), action: back)
@@ -297,7 +499,182 @@ enum InstalledSources {
         NotificationCenter.default.post(name: .parkSiteOrderChanged, object: nil)
       } } }
     } message: { Text(tr("将替换当前手动排列的站点顺序，是否继续？")) }
+    #endif
   }
+
+  #if os(macOS)
+  private var filteredRows: [ProgressSession.ManagedSite] {
+    let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !term.isEmpty else { return rows }
+    return rows.filter { $0.name.localizedCaseInsensitiveContains(term) }
+  }
+
+  private var desktopBody: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 18) {
+        DesktopPageHeader(tr("站点管理"), subtitle: tr("调整站点顺序、启用状态与分类"), symbol: "slider.horizontal.3") {
+          HStack(spacing: 8) {
+            Button(tr("分类顺序")) { categories = true }
+              .buttonStyle(.desktopSecondary)
+            Button(tr("恢复默认顺序")) { confirm = true }
+              .buttonStyle(.desktopSecondary)
+              .disabled(measuring)
+          }
+        }
+
+        DesktopSearchField(placeholder: tr("搜索站点"), text: $query)
+
+        DesktopCard(padding: 14) {
+          HStack(spacing: 10) {
+            Image(systemName: "speedometer")
+              .font(.system(size: 16, weight: .medium))
+              .foregroundStyle(Color.accentColor)
+            VStack(alignment: .leading, spacing: 2) {
+              Text(tr("测速并自动排序"))
+                .font(.system(size: 13, weight: .medium))
+              Text(displayOrder.measured ? tr("当前按测速结果排列") : tr("按站点首次加载耗时排列，不改变手动顺序"))
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+            }
+            Spacer()
+            if measuring {
+              ProgressView().controlSize(.small)
+              Button(tr("取消探测")) { measuring = false }
+                .buttonStyle(.desktopSecondary)
+            } else {
+              if displayOrder.measured {
+                Button(tr("恢复原显示顺序")) { displayOrder.clear() }
+                  .buttonStyle(.desktopGhost)
+              }
+              Button(tr("开始测速")) { measuring = true }
+                .buttonStyle(.desktopPrimary)
+                .disabled(rows.isEmpty)
+            }
+          }
+        }
+
+        if failed {
+          HStack(spacing: 10) {
+            Text(tr("站点加载失败，请重试"))
+              .font(.system(size: 12))
+              .foregroundStyle(.red)
+            Button(tr("重试")) { Task { await update {} } }
+              .buttonStyle(.desktopSecondary)
+          }
+        }
+
+        DesktopSectionHeader(title: "全部站点", detail: tr("{value0} 个站点").replacingOccurrences(of: "{value0}", with: String(filteredRows.count)), tr: tr)
+
+        VStack(spacing: 0) {
+          ForEach(filteredRows) { row in
+            HStack(spacing: 12) {
+              ZStack {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                  .fill(Color.accentColor.opacity(row.enabled ? 0.1 : 0.05))
+                Image(systemName: "globe.asia.australia")
+                  .font(.system(size: 13, weight: .medium))
+                  .foregroundStyle(row.enabled ? Color.accentColor : Color.secondary)
+              }
+              .frame(width: 30, height: 30)
+
+              VStack(alignment: .leading, spacing: 3) {
+                Text(row.name)
+                  .font(.system(size: 13, weight: .medium))
+                  .foregroundStyle(row.enabled ? .primary : .secondary)
+                HStack(spacing: 6) {
+                  if let elapsed = displayOrder.elapsed[row.id] {
+                    Text("\(Int((elapsed * 1000).rounded())) ms")
+                      .font(.system(size: 10).monospacedDigit())
+                      .foregroundStyle(.secondary)
+                  } else {
+                    Text(row.id)
+                      .font(.system(size: 10))
+                      .foregroundStyle(.tertiary)
+                  }
+                  if !row.enabled { DesktopStatusPill(text: tr("未启用")) }
+                }
+              }
+              Spacer(minLength: 12)
+              DesktopToggle(isOn: Binding(get: { row.enabled }, set: { enabled in
+                Task { await update {
+                  try await session.setSiteEnabled(library, key: row.id, enabled: enabled)
+                  displayOrder.clear()
+                  NotificationCenter.default.post(name: .parkSiteOrderChanged, object: nil)
+                } }
+              }), tr: tr)
+              .labelsHidden()
+              .accessibilityLabel(tr("启用") + " " + row.name)
+              .accessibilityIdentifier("site-enabled:" + row.id)
+              Button {
+                move(rows.firstIndex(where: { $0.id == row.id }) ?? 0, -1)
+              } label: {
+                Image(systemName: "arrow.up").font(.system(size: 11, weight: .semibold))
+              }
+              .buttonStyle(.desktopGhost)
+              .accessibilityLabel(Text(tr("上移") + " " + row.name))
+              .disabled(rows.firstIndex(where: { $0.id == row.id }) == 0)
+              Button {
+                move(rows.firstIndex(where: { $0.id == row.id }) ?? 0, 1)
+              } label: {
+                Image(systemName: "arrow.down").font(.system(size: 11, weight: .semibold))
+              }
+              .buttonStyle(.desktopGhost)
+              .accessibilityLabel(Text(tr("下移") + " " + row.name))
+              .accessibilityIdentifier("site-down:" + row.id)
+              .disabled(rows.firstIndex(where: { $0.id == row.id }) == rows.count - 1)
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 52)
+            .contentShape(Rectangle())
+            .disabled(measuring)
+            if row.id != filteredRows.last?.id {
+              Divider().padding(.leading, 56)
+            }
+          }
+          if filteredRows.isEmpty {
+            Text(rows.isEmpty ? tr("正在加载站点") : tr("没有匹配的站点"))
+              .font(.system(size: 12))
+              .foregroundStyle(.secondary)
+              .frame(maxWidth: .infinity)
+              .padding(.vertical, 32)
+          }
+        }
+        .background(
+          RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .fill(Color(nsColor: .controlBackgroundColor))
+        )
+        .overlay(
+          RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .stroke(Color.primary.opacity(0.07), lineWidth: 1)
+        )
+      }
+      .frame(maxWidth: 980, alignment: .leading)
+      .padding(.horizontal, 28)
+      .padding(.top, 24)
+      .padding(.bottom, 40)
+      .frame(maxWidth: .infinity, alignment: .top)
+    }
+    .disabled(busy)
+    .sheet(isPresented: $categories) {
+      CategoryOrderView(session: session, tr: tr) { categories = false }
+    }
+    .task { await update {} }
+    .task(id: measuring) {
+      guard measuring else { return }
+      do { try await displayOrder.measure(session, library: library) }
+      catch { if !Task.isCancelled { failed = true } }
+      if !Task.isCancelled { measuring = false }
+    }
+    .alert(tr("恢复站点默认顺序"), isPresented: $confirm) {
+      Button(tr("取消"), role: .cancel) {}
+      Button(tr("恢复")) { Task { await update {
+        try await session.restoreSiteOrder(library)
+        displayOrder.clear()
+        NotificationCenter.default.post(name: .parkSiteOrderChanged, object: nil)
+      } } }
+    } message: { Text(tr("将替换当前手动排列的站点顺序，是否继续？")) }
+  }
+  #endif
 
   private func move(_ index: Int, _ offset: Int) {
     guard rows.indices.contains(index + offset) else { return }
@@ -460,6 +837,27 @@ enum InstalledSources {
         ) { selected = nil; randomTarget = nil }.id(target) }
       } else {
         VStack(alignment: .leading) {
+          #if os(macOS)
+          DesktopPageHeader(site.name ?? site.key,
+                            subtitle: tr(searching ? "站点搜索结果" : "浏览站点内容、推荐与筛选"),
+                            symbol: "globe.asia.australia") {
+            HStack(spacing: 8) {
+              TranslationControls(page: translationPage, tr: tr)
+              if catalog?.hasSettings == true {
+                Button(tr("站点设置")) { showLogin = true }
+                  .buttonStyle(.desktopSecondary)
+              }
+              if site.album, catalog != nil, startingLink == nil, searching || feed != nil {
+                Button(tr("相册")) { openAlbum() }
+                  .buttonStyle(.desktopSecondary)
+              }
+              Button(tr("返回"), action: close)
+                .buttonStyle(.desktopSecondary)
+            }
+          }
+          .padding(.horizontal, 28)
+          .padding(.top, 20)
+          #else
           HStack {
             Button(tr("返回"), action: close)
             Text(site.name ?? site.key).font(.headline)
@@ -469,15 +867,37 @@ enum InstalledSources {
               Button(tr("相册")) { openAlbum() }
             }
           }.padding(.horizontal)
+          #endif
           if (site.search == true || referenceDomain != nil && site.metadataSearch) && startingLink == nil {
+            #if os(macOS)
+            DesktopSearchField(placeholder: tr("搜索"), text: $input,
+                               submitTitle: tr("搜索")) { submit() }
+              .accessibilityIdentifier("site-keyword")
+              .padding(.horizontal, 28)
+            #else
             HStack {
               TextField(tr("搜索"), text: $input).onSubmit(submit)
                 .accessibilityIdentifier("site-keyword")
               Button(tr("搜索"), action: submit)
             }.padding(.horizontal)
+            #endif
           }
           HStack {
             if !searching, let catalog, catalog.feeds.count > 1 {
+              #if os(macOS)
+              DesktopMenuPicker(
+                title: tr("浏览"),
+                value: feed ?? "",
+                options: catalog.feeds.map {
+                  DesktopMenuOption(id: $0.key, label: catalog.localized($0.label ?? $0.key))
+                },
+                choose: { key in
+                  guard key != feed else { return }
+                  chosenFeed = key
+                  restartResults()
+                }
+              )
+              #else
               Menu {
                 ForEach(catalog.feeds) { channel in
                   Button(catalog.localized(channel.label ?? channel.key)) {
@@ -489,8 +909,14 @@ enum InstalledSources {
               } label: {
                 Text(catalog.feeds.first { $0.key == feed }.map { catalog.localized($0.label ?? $0.key) } ?? tr("全部站点"))
               }
+              #endif
             }
-            if startingLink == nil && (!definitions.isEmpty || !commonRules.isEmpty) { Button(tr("筛选")) { showFilters = true } }
+            if startingLink == nil && (!definitions.isEmpty || !commonRules.isEmpty) {
+              Button(tr("筛选")) { showFilters = true }
+                #if os(macOS)
+                .buttonStyle(.desktopSecondary)
+                #endif
+            }
             if site.random && startingTag == nil && startingLink == nil {
               Button(tr(randomRequest == nil ? "随机一部" : "取消")) {
                 randomError = nil
@@ -511,10 +937,22 @@ enum InstalledSources {
                 } catch {
                   if !Task.isCancelled { randomError = siteMessage(error); randomRequest = nil }
                 }
-              }.siteConfirmation(randomPrompt, tr: tr)
+              }
+              #if os(macOS)
+              .buttonStyle(.desktopSecondary)
+              #endif
+              .siteConfirmation(randomPrompt, tr: tr)
             }
           }
+          #if os(macOS)
+          .padding(.horizontal, 28)
+          #else
+          .padding(.horizontal)
+          #endif
           if let randomError { Text(tr(randomError)).font(.caption) }
+          #if os(macOS)
+          desktopResults
+          #else
           List {
             ForEach(works) { item in
               let title = RemoteText(original: item.title, dictionary: nil, session: session, library: library, locale: locale, page: translationPage)
@@ -536,6 +974,7 @@ enum InstalledSources {
               Text(tr("暂无内容"))
             }
           }
+          #endif
         }
       }
     }
@@ -621,6 +1060,100 @@ enum InstalledSources {
       }
     }
   }
+
+  #if os(macOS)
+  private var desktopResults: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      if works.isEmpty && problem == nil && !loading {
+        DesktopEmptyState(symbol: "tray", title: "暂无内容",
+                          detail: tr(searching ? "换个关键词或调整筛选后再试。" : "该站点暂时没有可显示的内容。"), tr: tr)
+      } else {
+        VStack(spacing: 0) {
+          ForEach(works) { item in
+            let title = RemoteText(original: item.title, dictionary: nil, session: session,
+                                   library: library, locale: locale, page: translationPage)
+            Group {
+              if referenceDomain != nil ? site.metadataDetail : site.detail {
+                Button { selected = item } label: {
+                  HStack(spacing: 12) {
+                    ZStack {
+                      RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Color.accentColor.opacity(0.1))
+                      Image(systemName: site.mediaType == "video" ? "play.rectangle" : "book.closed")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Color.accentColor)
+                    }
+                    .frame(width: 30, height: 30)
+                    title
+                      .font(.system(size: 13))
+                      .foregroundStyle(.primary)
+                      .lineLimit(2)
+                      .multilineTextAlignment(.leading)
+                    Spacer(minLength: 12)
+                    Image(systemName: "chevron.right")
+                      .font(.system(size: 9, weight: .semibold))
+                      .foregroundStyle(.tertiary)
+                  }
+                  .padding(.horizontal, 14)
+                  .frame(minHeight: 50)
+                  .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+              } else {
+                HStack(spacing: 12) {
+                  Image(systemName: "doc.text")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 30)
+                  title
+                    .font(.system(size: 13))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                  Spacer()
+                }
+                .padding(.horizontal, 14)
+                .frame(minHeight: 50)
+              }
+            }
+            if item.id != works.last?.id { Divider().padding(.leading, 56) }
+          }
+        }
+        .background(
+          RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .fill(Color(nsColor: .controlBackgroundColor))
+        )
+        .overlay(
+          RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .stroke(Color.primary.opacity(0.07), lineWidth: 1)
+        )
+      }
+
+      if let problem {
+        DesktopEmptyState(symbol: "exclamationmark.triangle", title: problem,
+                          detail: tr("检查网络或站点状态后重试。"),
+                          actionTitle: "重试", action: { attempt += 1 }, tr: tr)
+      } else if loading {
+        HStack { Spacer(); ProgressView(); Spacer() }.padding(.vertical, 20)
+      } else if next {
+        HStack {
+          Spacer()
+          Button(tr("加载更多")) {
+            loading = true
+            page += 1
+            attempt += 1
+          }
+          .buttonStyle(.desktopSecondary)
+          Spacer()
+        }
+        .padding(.vertical, 4)
+      }
+    }
+    .frame(maxWidth: 980, alignment: .leading)
+    .padding(.horizontal, 28)
+    .padding(.bottom, 32)
+    .frame(maxWidth: .infinity, alignment: .top)
+  }
+  #endif
 
   private func openAlbum() {
     let values = filters[scope] ?? SiteBrowseOptions.defaults(definitions)

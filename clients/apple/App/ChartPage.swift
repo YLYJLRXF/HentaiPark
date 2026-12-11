@@ -16,15 +16,54 @@ import SwiftUI
 
   var body: some View {
     VStack(alignment: .leading) {
+      #if os(macOS)
+      DesktopPageHeader(tr("排行榜"), subtitle: tr("查看站点与市场榜单"), symbol: "chart.bar.xaxis") {
+        Button(tr("返回"), action: back)
+          .buttonStyle(.desktopSecondary)
+      }
+      .padding(.horizontal, 28)
+      .padding(.top, 20)
+      #else
       HStack {
         Button(tr("返回"), action: back)
         Text(tr("排行榜")).font(.headline)
       }.padding(.horizontal)
+      #endif
       if let error {
         Text(tr(error)).padding(.horizontal)
         Button(tr("重试")) { attempt += 1 }.padding(.horizontal)
       } else if let charts, charts.isEmpty { Text(tr("暂无可用排行榜")).padding() }
       else if let charts, let active, let settings, let library = InstalledSources.library {
+        #if os(macOS)
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack(spacing: 8) {
+            desktopChoice(categoryName(active.category), charts.map(\.category), categoryName) {
+              select(settings.board(in: charts, category: $0))
+            }
+            let rows = charts.filter { $0.category == active.category }
+            desktopChoice(sectionName(active.section), rows.map(\.section), sectionName) {
+              select(settings.board(in: charts, category: active.category, section: $0))
+            }
+            let group = rows.filter { $0.section == active.section }
+            desktopChoice(kindName(active.kind), group.map(\.kind), kindName) {
+              select(settings.board(in: charts, category: active.category, section: active.section, kind: $0))
+            }
+            DesktopMenuPicker(
+              title: "",
+              value: boardLabel(active),
+              options: group.filter { $0.kind == active.kind }.map {
+                DesktopMenuOption(id: $0.id, label: boardLabel($0))
+              },
+              choose: { id in
+                guard let board = group.first(where: { $0.id == id }) else { return }
+                select(board)
+              }
+            )
+          }
+          .disabled(busy)
+        }
+        .padding(.horizontal, 28)
+        #else
         ScrollView(.horizontal) {
           HStack {
             choice(categoryName(active.category), charts.map(\.category), categoryName) { select(settings.board(in: charts, category: $0)) }
@@ -39,6 +78,7 @@ import SwiftUI
             }
           }.disabled(busy).padding(.horizontal)
         }
+        #endif
         ChartResults(session: session, library: library, chart: active, charts: charts,
                      locale: locale, incognito: incognito, tr: tr, settings: settings) { self.settings = $0 }
           .id(active.id)
@@ -70,6 +110,19 @@ import SwiftUI
     let values = keys.filter { seen.insert($0).inserted }
     return Menu(title) { ForEach(values, id: \.self) { key in Button(label(key)) { change(key) } } }
   }
+  #if os(macOS)
+  private func desktopChoice(_ title: String, _ keys: [String], _ label: @escaping (String) -> String,
+                             _ change: @escaping (String) -> Void) -> some View {
+    var seen = Set<String>()
+    let values = keys.filter { seen.insert($0).inserted }
+    return DesktopMenuPicker(
+      title: "",
+      value: title,
+      options: values.map { DesktopMenuOption(id: $0, label: label($0)) },
+      choose: change
+    )
+  }
+  #endif
   private func sectionName(_ id: String) -> String { tr(id == "market" ? "市场排行榜" : "站点排行榜") }
   private func kindName(_ id: String) -> String { tr(["work":"作品榜","seller":"卖家榜","actress":"女优榜","genre":"分类榜"][id] ?? id) }
   private func categoryName(_ id: String) -> String {
@@ -133,6 +186,9 @@ import SwiftUI
                          preferred: settings.detailSources?[chart.category], locale: locale,
                          incognito: incognito, tr: tr) { self.info = nil }
       } else {
+        #if os(macOS)
+        desktopResults
+        #else
         List {
           if !chart.metric.isEmpty { Text(chart.metric) }
           if let definitions, !definitions.isEmpty { Button(tr("筛选")) { filters = true } }
@@ -158,6 +214,7 @@ import SwiftUI
           else if more { Button(tr("加载更多")) { revision += 1 } }
           else if rows.isEmpty { Text(tr("暂无内容")) }
         }
+        #endif
       }
     }.task(id: revision) {
       loading = true; error = nil
@@ -209,6 +266,132 @@ import SwiftUI
       }.padding().disabled(committing)
     }
   }
+
+  #if os(macOS)
+  private var desktopResults: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 16) {
+        DesktopCard(padding: 12) {
+          HStack(spacing: 10) {
+            if !chart.metric.isEmpty {
+              Image(systemName: "chart.line.uptrend.xyaxis")
+                .foregroundStyle(Color.accentColor)
+              Text(chart.metric)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+            }
+            Spacer()
+            if let definitions, !definitions.isEmpty {
+              Button(tr("筛选")) { filters = true }
+                .buttonStyle(.desktopSecondary)
+            }
+            Button(tr("排行榜配置")) { configuring = true }
+              .buttonStyle(.desktopSecondary)
+          }
+        }
+
+        if rows.isEmpty && error == nil && !loading {
+          DesktopEmptyState(symbol: "chart.bar", title: "暂无内容",
+                            detail: tr("该榜单当前没有可用作品。"), tr: tr)
+        } else {
+          VStack(spacing: 0) {
+            ForEach(rows) { row in
+              HStack(spacing: 12) {
+                ZStack {
+                  RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color.accentColor.opacity(0.09))
+                  if let rank = row.rankingPosition {
+                    Text(String(rank))
+                      .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                      .foregroundStyle(Color.accentColor)
+                  } else {
+                    Image(systemName: "trophy")
+                      .font(.system(size: 11, weight: .medium))
+                      .foregroundStyle(Color.accentColor)
+                  }
+                }
+                .frame(width: 30, height: 30)
+
+                VStack(alignment: .leading, spacing: 4) {
+                  if let own = chart.workID(for: row) {
+                    Button(row.title) { work = own }
+                      .buttonStyle(.plain)
+                      .font(.system(size: 13, weight: .medium))
+                      .foregroundStyle(.primary)
+                      .lineLimit(2)
+                      .multilineTextAlignment(.leading)
+                  } else if chart.kind == "seller" {
+                    Text(row.title)
+                      .font(.system(size: 13, weight: .medium))
+                      .lineLimit(2)
+                  } else {
+                    Button(row.title) { search = row.rankingKeyword }
+                      .buttonStyle(.plain)
+                      .font(.system(size: 13, weight: .medium))
+                      .foregroundStyle(.primary)
+                      .lineLimit(2)
+                      .multilineTextAlignment(.leading)
+                  }
+                  HStack(spacing: 10) {
+                    if chart.kind == "work" && !candidates.isEmpty {
+                      Button(tr("详情")) { info = row }
+                        .buttonStyle(.desktopGhost)
+                        .font(.system(size: 11))
+                    }
+                    if let url = row.rankingLink {
+                      if chart.owns(url) {
+                        Button(tr("打开原站")) {
+                          originalReady = false; originalFailed = false; original = url
+                        }
+                        .buttonStyle(.desktopGhost)
+                        .font(.system(size: 11))
+                      } else {
+                        Link(tr("打开原站"), destination: url)
+                          .font(.system(size: 11))
+                      }
+                    }
+                  }
+                }
+                Spacer(minLength: 12)
+              }
+              .padding(.horizontal, 14)
+              .frame(minHeight: 56)
+              if row.id != rows.last?.id { Divider().padding(.leading, 56) }
+            }
+          }
+          .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+              .fill(Color(nsColor: .controlBackgroundColor))
+          )
+          .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+              .stroke(Color.primary.opacity(0.07), lineWidth: 1)
+          )
+        }
+
+        if let error {
+          DesktopEmptyState(symbol: "exclamationmark.triangle", title: error,
+                            detail: tr("检查网络或榜单配置后重试。"),
+                            actionTitle: "重试", action: { revision += 1 }, tr: tr)
+        } else if loading {
+          HStack { Spacer(); ProgressView(); Spacer() }.padding(.vertical, 16)
+        } else if more {
+          HStack {
+            Spacer()
+            Button(tr("加载更多")) { revision += 1 }
+              .buttonStyle(.desktopSecondary)
+            Spacer()
+          }
+        }
+      }
+      .frame(maxWidth: 980, alignment: .leading)
+      .padding(.horizontal, 28)
+      .padding(.top, 14)
+      .padding(.bottom, 40)
+      .frame(maxWidth: .infinity, alignment: .top)
+    }
+  }
+  #endif
 
   private func configure(search: String? = nil, detail: String? = nil) {
     guard !committing else { return }

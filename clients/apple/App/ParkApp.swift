@@ -90,15 +90,36 @@ struct ParkApp: App {
             let center = NotificationCenter.default
             center.removeObserver(self)
             guard let window else { return }
+            window.minSize = NSSize(width: 900, height: 560)
+            window.title = "HentaiPark"
             for name in [NSWindow.didBecomeMainNotification, NSWindow.didResignMainNotification] {
                 center.addObserver(self, selector: #selector(updateActivity(_:)), name: name, object: window)
             }
+            for name in [NSWindow.didUpdateNotification, NSWindow.didResizeNotification] {
+                center.addObserver(self, selector: #selector(toolbarNeedsLayout(_:)), name: name, object: window)
+            }
             // 等 SwiftUI 安装好观察视图后同步初始状态，再以原生窗口通知更新。
-            Task { @MainActor [weak self] in self?.updateActivity() }
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                self?.alignToolbar()
+                self?.updateActivity()
+            }
         }
 
         @objc private func updateActivity(_ notification: Notification? = nil) {
+            alignToolbar()
             changed?(window?.isMainWindow == true)
+        }
+
+        @objc private func toolbarNeedsLayout(_ notification: Notification) {
+            alignToolbar()
+        }
+
+        private func alignToolbar() {
+            guard let toolbar = window?.toolbar else { return }
+            let flexible = NSToolbarItem.Identifier.flexibleSpace
+            guard !toolbar.items.contains(where: { $0.itemIdentifier == flexible }) else { return }
+            toolbar.insertItem(withItemIdentifier: flexible, at: min(1, toolbar.items.count))
         }
     }
 }
@@ -434,7 +455,9 @@ private final class LibraryModel: ObservableObject {
 
 private enum LibraryDestination {
     case sites, manageSites, localTavern, search, subscriptions, updates(Int64?), rankings, recordings, settings, categories
+    case domain(String)
     case site(InstalledSite)
+    case siteWork(InstalledSite, SiteWork)
     case domainSearch(String)
     case references(String, [InstalledSite])
     case work(LibraryWork), chapter(ChapterKey)
@@ -457,6 +480,9 @@ private enum LibraryDestination {
     @State private var presentedHistory: HistoryShelf.Scope?
     @State private var showingComicExports = false
     @State private var scheduledBackupFailed = false
+    @State private var desktopQuery = ""
+    @State private var desktopSearchSeed = ""
+    @State private var desktopSearchRevision = 0
     private let labels = librarySections
     private let symbols = ["safari", "heart", "arrow.down.circle", "person.crop.circle"]
     @Environment(\.sizeCategory) private var textSize
@@ -474,32 +500,34 @@ private enum LibraryDestination {
     #endif
 
     var body: some View {
-        GeometryReader { geometry in
-            let fitsColumns = geometry.size.width >= (textSize.isAccessibilityCategory ? 1024 : 740)
-            #if os(iOS)
-            let wide = UIDevice.current.userInterfaceIdiom == .pad && fitsColumns
+        Group {
+            #if os(macOS)
+            desktop
             #else
-            let wide = fitsColumns
-            #endif
-            if wide {
-                HStack(spacing: 0) {
-                    if geometry.size.width >= (textSize.isAccessibilityCategory ? 1280 : 1000) {
-                        List {
-                            ForEach(labels.indices, id: \.self) { index in
-                                Button { choose(index) } label: { rootLabel(index) }
-                                    .accessibilityAddTraits(group == index ? [.isSelected] : [])
-                            }
-                        }.listStyle(.sidebar).frame(width: 180)
+            GeometryReader { geometry in
+                let fitsColumns = geometry.size.width >= (textSize.isAccessibilityCategory ? 1024 : 740)
+                let wide = UIDevice.current.userInterfaceIdiom == .pad && fitsColumns
+                if wide {
+                    HStack(spacing: 0) {
+                        if geometry.size.width >= (textSize.isAccessibilityCategory ? 1280 : 1000) {
+                            List {
+                                ForEach(labels.indices, id: \.self) { index in
+                                    Button { choose(index) } label: { rootLabel(index) }
+                                        .accessibilityAddTraits(group == index ? [.isSelected] : [])
+                                }
+                            }.listStyle(.sidebar).frame(width: 180)
+                            Divider()
+                        }
+                        VStack(alignment: .leading) {
+                            if geometry.size.width < (textSize.isAccessibilityCategory ? 1280 : 1000) { sectionPicker }
+                            section(group)
+                        }.frame(width: min(360, geometry.size.width * 0.36))
                         Divider()
+                        detail(showBack: true).frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
-                    VStack(alignment: .leading) {
-                        if geometry.size.width < (textSize.isAccessibilityCategory ? 1280 : 1000) { sectionPicker }
-                        section(group)
-                    }.frame(width: min(360, geometry.size.width * 0.36))
-                    Divider()
-                    detail(showBack: true).frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            } else { compact }
+                } else { compact }
+            }
+            #endif
         }
         .environmentObject(siteDisplayOrder)
         .sheet(item: $presentedHistory) { scope in
@@ -566,6 +594,267 @@ private enum LibraryDestination {
     private func rootLabel(_ index: Int) -> some View {
         Label(access.tr(labels[index]), systemImage: symbols[index])
     }
+
+    #if os(macOS)
+    private var desktop: some View {
+        HStack(spacing: 0) {
+            DesktopSidebar(
+                tr: access.tr,
+                selected: desktopSelection,
+                downloads: desktopActiveDownloads,
+                updates: desktopUnreadUpdates,
+                incognito: access.privacy?.incognito == true,
+                busy: access.busy,
+                onSelect: desktopNavigate,
+                onIncognito: { enabled in Task { await access.setIncognito(enabled) } }
+            )
+            Divider()
+            desktopContent
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(nsColor: .windowBackgroundColor))
+        }
+        .frame(minWidth: 900, minHeight: 560)
+        .toolbar {
+            ToolbarItem(placement: .navigation) {
+                Button {
+                    leaveChapter()
+                } label: {
+                    Image(systemName: "chevron.left")
+                }
+                .help(access.tr("返回"))
+                .disabled(destination == nil)
+            }
+            ToolbarItemGroup(placement: .primaryAction) {
+                desktopToolbarSearch
+                if access.privacy?.incognito == true {
+                    Label(access.tr("无痕浏览"), systemImage: "eye.slash.fill")
+                        .font(.caption)
+                        .foregroundStyle(Color.accentColor)
+                }
+                Button {
+                    desktopNavigate("downloads")
+                } label: {
+                    Image(systemName: "arrow.down.circle")
+                }
+                .help(access.tr("下载"))
+                Button {
+                    desktopNavigate("settings")
+                } label: {
+                    Image(systemName: "gearshape")
+                }
+                .help(access.tr("应用设置"))
+            }
+        }
+        .hidingSidebarToggle()
+        .navigationTitle("HentaiPark")
+    }
+
+    private var desktopSelection: String {
+        guard let destination else {
+            return ["discover", "favorites", "downloads", "me"][group]
+        }
+        switch destination {
+        case .search, .domainSearch(_):
+            return "search"
+        case .domain(_):
+            return "discover"
+        case .sites, .site(_), .siteWork(_, _), .references(_, _):
+            return "sites"
+        case .subscriptions, .updates(_):
+            return "subscriptions"
+        case .rankings:
+            return "rankings"
+        case .manageSites:
+            return "manageSites"
+        case .settings:
+            return "settings"
+        case .recordings:
+            return "downloads"
+        case .localTavern, .categories:
+            return "me"
+        case .work(_), .chapter(_):
+            return ["discover", "favorites", "downloads", "me"][group]
+        }
+    }
+
+    private var desktopTitle: String {
+        guard let destination else { return access.tr(labels[group]) }
+        switch destination {
+        case .search: return access.tr("搜索")
+        case .subscriptions: return access.tr("订阅")
+        case .updates(_): return access.tr("书库更新")
+        case .rankings: return access.tr("排行榜")
+        case .sites, .site(_), .siteWork(_, _), .references(_, _): return access.tr("站点")
+        case .domain(let id): return access.tr(appleCategoryOptions.first { $0.id == id }?.label ?? id)
+        case .domainSearch(let id): return access.tr(appleCategoryOptions.first { $0.id == id }?.label ?? id)
+        case .manageSites: return access.tr("站点管理")
+        case .settings: return access.tr("应用设置")
+        case .recordings: return access.tr("录制分卷")
+        case .localTavern: return access.tr("角色卡与世界书")
+        case .categories: return access.tr("管理分类")
+        case .work(let work): return work.title
+        case .chapter(let key): return key.chapterId
+        }
+    }
+
+    private var desktopToolbarSearch: some View {
+        DesktopSearchField(placeholder: access.tr("搜索作品、标签、链接或番号"),
+                           text: $desktopQuery, compact: true) {
+            let term = desktopQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !term.isEmpty { openDesktopSearch(term) }
+        }
+        .frame(width: 280)
+    }
+
+    private var desktopActiveDownloads: Int {
+        model.works?.filter { work in
+            guard let state = work.downloadStatus, state != 3 else { return false }
+            return !work.invalidDownload && work.pendingDeletion == nil
+        }.count ?? 0
+    }
+
+    private var desktopUnreadUpdates: Int {
+        guard let rows = model.works else { return 0 }
+        return rows.reduce(0) { total, work in
+            total + Int(shelf.stats[work.source + ":" + work.workId]?.unread ?? 0)
+        }
+    }
+
+    @ViewBuilder private var desktopContent: some View {
+        if destination != nil {
+            detail(showBack: true)
+        } else {
+            desktopRoot
+        }
+    }
+
+    @ViewBuilder private var desktopRoot: some View {
+        switch group {
+        case 0:
+            if let rows = model.works, let session = model.session, let library = InstalledSources.library {
+                let recent = rows.filter { $0.historyMs != nil && !model.hiddenHistory.contains($0.libraryID) }
+                    .sorted { ($0.historyMs ?? 0) > ($1.historyMs ?? 0) }
+                DesktopHomePage(
+                    session: session,
+                    library: library,
+                    locale: access.locale,
+                    incognito: access.privacy?.incognito == true,
+                    tr: access.tr,
+                    interests: access.privacy?.homeCategories ?? [],
+                    works: recent,
+                    stats: shelf.stats,
+                    revision: homeRefresh + retry,
+                    query: $desktopQuery,
+                    search: { term in openDesktopSearch(term) },
+                    history: { domain in
+                        presentedHistory = domain.map { HistoryShelf.Scope.domain($0) } ?? .all
+                    },
+                    rankings: { destination = .rankings },
+                    allSites: { destination = .sites },
+                    subscriptions: { destination = .subscriptions },
+                    openWork: { work, chapter in open(work, chapter) },
+                    openDomain: { destination = .domain($0) },
+                    openSite: { destination = .site($0) },
+                    openRemoteWork: { site, work in destination = .siteWork(site, work) },
+                    references: { domain, sources in destination = .references(domain, sources) },
+                    capabilities: { interactionSources = Set($0.filter(\.interaction).map(\.key)) }
+                )
+            } else if model.failed {
+                VStack(spacing: 12) {
+                    Text(access.tr("加载失败"))
+                    Button(access.tr("重试")) { retry += 1 }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ProgressView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        case 1:
+            if let rows = model.works, let session = model.session {
+                DesktopCollectionPage(
+                    works: shelf.rows(rows),
+                    allWorks: rows,
+                    options: shelf,
+                    session: session,
+                    tr: access.tr,
+                    updates: { destination = .updates(shelf.category) },
+                    subscriptions: { destination = .subscriptions },
+                    manageCategories: { destination = .categories },
+                    details: { destination = .work($0) },
+                    open: open
+                )
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        case 2:
+            if let rows = model.works, let session = model.session {
+                let filtered = downloadSelection.rows(rows)
+                let damaged = downloadSelection.status == nil || downloadSelection.status == 4
+                    ? rows.filter(\.invalidDownload) : []
+                DesktopDownloadsPage(
+                    allWorks: rows,
+                    filtered: filtered,
+                    damaged: damaged,
+                    session: session,
+                    tr: access.tr,
+                    recordings: { destination = .recordings },
+                    showExports: { showingComicExports = true },
+                    manageCategories: { destination = .categories },
+                    details: { destination = .work($0) },
+                    open: open,
+                    selection: downloadSelection
+                )
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        default:
+            if let rows = model.works {
+                DesktopMePage(
+                    tr: access.tr,
+                    incognito: access.privacy?.incognito == true,
+                    busy: access.busy,
+                    historyCount: rows.filter { $0.historyMs != nil }.count,
+                    favoriteCount: rows.filter(\.favorite).count,
+                    onIncognito: { enabled in Task { await access.setIncognito(enabled) } },
+                    onSettings: { destination = .settings },
+                    onSites: { destination = .sites },
+                    onManageSites: { destination = .manageSites },
+                    onTavern: { destination = .localTavern },
+                    onCategories: { destination = .categories },
+                    onHistory: { presentedHistory = .all },
+                    onSubscriptions: { destination = .subscriptions },
+                    onRecordings: { destination = .recordings }
+                )
+            } else {
+                ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+
+    private func desktopNavigate(_ key: String) {
+        switch key {
+        case "discover": choose(0); destination = nil
+        case "favorites": choose(1); destination = nil
+        case "downloads": choose(2); destination = nil
+        case "me": choose(3); destination = nil
+        case "search": openDesktopSearch("")
+        case "rankings": choose(0); destination = .rankings
+        case "sites": choose(0); destination = .sites
+        case "subscriptions": choose(1); destination = .subscriptions
+        case "history": presentedHistory = .all
+        case "manageSites": choose(3); destination = .manageSites
+        case "settings": choose(3); destination = .settings
+        default: break
+        }
+    }
+
+    private func openDesktopSearch(_ term: String) {
+        desktopSearchSeed = term
+        desktopSearchRevision += 1
+        choose(0)
+        destination = .search
+    }
+    #endif
 
     private var sectionPicker: some View {
         Picker(access.tr("书库"), selection: selection) {
@@ -755,6 +1044,29 @@ private enum LibraryDestination {
     }
 
     @ViewBuilder private func detail(showBack: Bool) -> some View {
+        #if os(macOS)
+        if case .domain(let domain)? = destination,
+           let option = appleCategoryOptions.first(where: { $0.id == domain }),
+           let session = model.session, let library = InstalledSources.library {
+            DesktopDomainPage(
+                option: option,
+                session: session,
+                library: library,
+                tr: access.tr,
+                search: { destination = .domainSearch(domain) },
+                history: { presentedHistory = .domain(domain) },
+                references: { destination = .references(domain, $0) },
+                openSite: { destination = .site($0) }
+            )
+        } else {
+            detailBody(showBack: showBack)
+        }
+        #else
+        detailBody(showBack: showBack)
+        #endif
+    }
+
+    @ViewBuilder private func detailBody(showBack: Bool) -> some View {
         if case .categories? = destination, let session = model.session {
             ShelfCategoryManager(session: session, tr: access.tr, back: leaveChapter)
         } else if case .updates(let scope)? = destination, let session = model.session {
@@ -769,7 +1081,8 @@ private enum LibraryDestination {
                                 tr: access.tr, back: leaveChapter, category: domain)
         } else if case .search? = destination, let session = model.session {
             AggregateSearchPage(session: session, locale: access.locale, incognito: access.privacy?.incognito == true,
-                                tr: access.tr, back: leaveChapter)
+                                tr: access.tr, back: leaveChapter, initialKeyword: desktopSearchSeed)
+                .id("desktop-search-\(desktopSearchRevision)")
         } else if case .recordings? = destination, let session = model.session {
             BroadcastRecordings(session: session, tr: access.tr, back: leaveChapter)
         } else if case .localTavern? = destination, let session = model.session {
@@ -787,6 +1100,10 @@ private enum LibraryDestination {
         } else if case .site(let site)? = destination, let session = model.session, let library = InstalledSources.library {
             SourceResults(session: session, library: library, site: site, locale: access.locale,
                 incognito: access.privacy?.incognito == true, tr: access.tr, close: leaveChapter).id(site.id)
+        } else if case .siteWork(let site, let item)? = destination, let session = model.session, let library = InstalledSources.library {
+            SiteDetails(session: session, library: library, site: site, workId: item.id, preview: item,
+                        locale: access.locale, incognito: access.privacy?.incognito == true,
+                        tr: access.tr, close: leaveChapter).id(site.id + ":" + item.id)
         } else if case .work(let onlineWork)? = destination, let session = model.session {
             StoredSiteDetails(session:session,source:onlineWork.source,workId:onlineWork.workId,title:onlineWork.title,locale:access.locale,incognito:access.privacy?.incognito==true,tr:access.tr,back:leaveChapter).id(onlineWork)
         } else if case .chapter(let key)? = destination, let session = model.session, let work = model.works?.first(where: {
@@ -1942,6 +2259,7 @@ private struct AppleSettingsForm<Content: View>: View {
 
 @MainActor private struct AppleSettingsPanel: View {
     @ObservedObject var access: LibraryAccess
+    @EnvironmentObject private var downloads: DownloadQueue
     let session: ProgressSession?
     let scheduledBackupFailed: Bool
     let back: () -> Void
@@ -1955,6 +2273,13 @@ private struct AppleSettingsForm<Content: View>: View {
     @State private var subscriptionSettings = false
     @State private var proxy = ""
     @State private var invalidProxy = false
+    @State private var desktopStorageBusy = false
+    @State private var desktopStorageFeedback = ""
+    @State private var desktopAnswerSite = false
+    @State private var desktopSites: [ProgressSession.ManagedSite] = []
+    @State private var desktopChosenSite = ""
+    @State private var desktopBackup = false
+    @State private var desktopDeleteRead = false
     #if os(macOS)
     @State private var displaySettingsFailed = false
     #endif
@@ -1965,6 +2290,10 @@ private struct AppleSettingsForm<Content: View>: View {
 
 
     var body: some View {
+        Group {
+            #if os(macOS)
+            desktopBody
+            #else
         AppleSettingsForm {
             HStack {
                 Button(access.tr("返回"), action: back)
@@ -2101,6 +2430,8 @@ private struct AppleSettingsForm<Content: View>: View {
             }
             if access.failed { Text(access.tr("保存失败，请重试")) }
         }
+            #endif
+        }
         .disabled(access.busy)
         .sheet(isPresented: $subscriptionSettings) {
             if let session {
@@ -2139,7 +2470,627 @@ private struct AppleSettingsForm<Content: View>: View {
             }.padding().disabled(access.busy).interactiveDismissDisabled(access.busy)
         }
     }
+
+    #if os(macOS)
+    private var themeLabel: String {
+        switch access.privacy?.themeMode ?? 0 {
+        case 1: return access.tr("浅色")
+        case 2: return access.tr("深色")
+        default: return access.tr("跟随系统")
+        }
+    }
+
+    private var accentLabel: String {
+        guard let saved = access.privacy?.seedColor,
+              let match = accents.first(where: { $0.0 == saved }) else { return access.tr("跟随系统") }
+        return access.tr(match.1)
+    }
+
+    private func settingsCard<Content: View>(
+        _ title: String, symbol: String, @ViewBuilder content: () -> Content
+    ) -> some View {
+        let body = content()
+        return DesktopCard {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 8) {
+                    Image(systemName: symbol)
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(Color.accentColor)
+                    Text(access.tr(title))
+                        .font(.system(size: 15, weight: .semibold, design: .serif))
+                    Spacer()
+                }
+                body
+            }
+        }
+    }
+
+    private func settingRow<Control: View>(
+        _ title: String, subtitle: String? = nil, @ViewBuilder control: () -> Control
+    ) -> some View {
+        let control = control()
+        return HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(access.tr(title))
+                    .font(.system(size: 13, weight: .medium))
+                if let subtitle {
+                    Text(access.tr(subtitle))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: 12)
+            control
+        }
+    }
+
+    private func desktopStorageAction(_ action: @escaping @MainActor () async throws -> String) {
+        guard !desktopStorageBusy else { return }
+        desktopStorageBusy = true
+        desktopStorageFeedback = ""
+        Task {
+            defer { desktopStorageBusy = false }
+            do { desktopStorageFeedback = try await action() }
+            catch { desktopStorageFeedback = access.tr("操作失败，请重试") }
+        }
+    }
+
+    private var desktopBody: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                DesktopPageHeader(access.tr("应用设置"),
+                                  subtitle: access.tr("外观、隐私、网络与内容偏好"),
+                                  symbol: "gearshape") {
+                    Button(access.tr("返回"), action: back)
+                        .buttonStyle(.desktopSecondary)
+                }
+
+                settingsCard("外观", symbol: "paintbrush") {
+                    settingRow("主题") {
+                        DesktopMenuPicker(
+                            title: "",
+                            value: themeLabel,
+                            options: [
+                                DesktopMenuOption(id: "0", label: access.tr("跟随系统")),
+                                DesktopMenuOption(id: "1", label: access.tr("浅色")),
+                                DesktopMenuOption(id: "2", label: access.tr("深色"))
+                            ],
+                            choose: { value in
+                                guard let mode = Int(value) else { return }
+                                Task { await access.updatePreference("themeMode", json: String(mode)) }
+                            }
+                        )
+                        .accessibilityIdentifier("settings-theme")
+                    }
+                    Divider()
+                    settingRow("强调色") {
+                        DesktopMenuPicker(
+                            title: "",
+                            value: accentLabel,
+                            options: [DesktopMenuOption(id: "system", label: access.tr("跟随系统"))]
+                                + accents.map { DesktopMenuOption(id: String($0.0), label: access.tr($0.1)) },
+                            choose: { value in
+                                let json = value == "system" ? "null" : value
+                                Task { await access.updatePreference("seedColor", json: json) }
+                            }
+                        )
+                        .accessibilityIdentifier("settings-accent")
+                    }
+                    Divider()
+                    settingRow("屏幕刷新率", subtitle: "打开系统显示器设置") {
+                        Button(access.tr("打开")) {
+                            guard let panel = FileManager.default.urls(for: .preferencePanesDirectory,
+                                                                       in: .systemDomainMask).first else {
+                                displaySettingsFailed = true
+                                return
+                            }
+                            displaySettingsFailed = !NSWorkspace.shared.open(
+                                panel.appendingPathComponent("Displays.prefPane"))
+                        }
+                        .buttonStyle(.desktopSecondary)
+                    }
+                    if displaySettingsFailed {
+                        Text(access.tr("无法打开链接"))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.red)
+                    }
+                }
+
+                settingsCard("隐私与安全", symbol: "hand.raised") {
+                    DesktopToggle(isOn: Binding(
+                        get: { access.privacy?.blurCovers == true },
+                        set: { value in Task { await access.updatePrivacy("blurCovers", enabled: value) } }
+                    ), tr: access.tr, label: "模糊封面")
+                    Divider()
+                    DesktopToggle(isOn: Binding(
+                        get: { access.privacy?.secureScreen == true },
+                        set: { value in Task { await access.updatePrivacy("secureScreen", enabled: value) } }
+                    ), tr: access.tr, label: "安全屏幕")
+                    Divider()
+                    DesktopToggle(isOn: Binding(
+                        get: { access.privacy?.appLock == true },
+                        set: { value in Task { await access.updatePrivacy("appLock", enabled: value) } }
+                    ), tr: access.tr, label: "应用锁")
+                    if access.privacy?.appLock == true {
+                        Divider()
+                        settingRow("离开多久后重新锁定") {
+                            DesktopMenuPicker(
+                                title: "",
+                                value: lockDelayLabel(access.privacy?.appLockAfter ?? 0),
+                                options: [
+                                    DesktopMenuOption(id: "0", label: access.tr("立即")),
+                                    DesktopMenuOption(id: "60", label: access.tr("1 分钟")),
+                                    DesktopMenuOption(id: "300", label: access.tr("5 分钟")),
+                                    DesktopMenuOption(id: "900", label: access.tr("15 分钟"))
+                                ],
+                                choose: { value in
+                                    guard let seconds = Int(value) else { return }
+                                    Task { await access.updatePreference("appLockAfter", json: String(seconds)) }
+                                }
+                            )
+                        }
+                    }
+                    Divider()
+                    DesktopToggle(isOn: Binding(
+                        get: { access.privacy?.subscriptionNotifications == true },
+                        set: { value in Task { await access.updatePrivacy("subscriptionNotifications", enabled: value) } }
+                    ), tr: access.tr, label: "订阅通知")
+                    Divider()
+                    DesktopToggle(isOn: Binding(
+                        get: { access.privacy?.subscriptionNotificationPreview == true },
+                        set: { value in Task { await access.updatePrivacy("subscriptionNotificationPreview", enabled: value) } }
+                    ), tr: access.tr, label: "通知显示预览")
+                }
+
+                if session != nil {
+                    settingsCard("订阅与通知", symbol: "bell") {
+                        settingRow("订阅与通知设置", subtitle: "自动检查间隔、更新记录与订阅目标") {
+                            Button(access.tr("打开")) { subscriptionSettings = true }
+                                .buttonStyle(.desktopSecondary)
+                        }
+                    }
+                }
+
+                settingsCard("网络", symbol: "network") {
+                    settingRow("HTTP 代理",
+                               subtitle: (access.privacy?.proxy ?? "").isEmpty
+                                 ? access.tr("未设置（使用系统网络 / VPN）")
+                                 : ProgressSession.proxySummary(access.privacy?.proxy ?? "")
+                                   ?? access.tr("代理地址格式无效，请填写主机:端口")) {
+                        Button(access.tr("编辑")) {
+                            proxy = access.privacy?.proxy ?? ""
+                            invalidProxy = false
+                            editProxy = true
+                        }
+                        .buttonStyle(.desktopSecondary)
+                    }
+                }
+
+                if let session {
+                    settingsCard("存储空间", symbol: "internaldrive") {
+                        settingRow("主页数据缓存", subtitle: "清除首页与站点列表缓存") {
+                            Button(access.tr("清除")) {
+                                desktopStorageAction {
+                                    try await session.clearCache(home: true)
+                                    return access.tr("缓存已清除")
+                                }
+                            }
+                            .buttonStyle(.desktopSecondary)
+                            .disabled(desktopStorageBusy)
+                        }
+                        Divider()
+                        settingRow("媒体缓存", subtitle: "清除封面与播放缓存") {
+                            Button(access.tr("清除")) {
+                                desktopStorageAction {
+                                    try await session.clearCache(home: false)
+                                    return access.tr("缓存已清除")
+                                }
+                            }
+                            .buttonStyle(.desktopSecondary)
+                            .disabled(desktopStorageBusy)
+                        }
+                        Divider()
+                        settingRow("删除已读章节的下载", subtitle: "只删除标记为已读的漫画章节") {
+                            Button(access.tr("删除")) { desktopDeleteRead = true }
+                                .buttonStyle(.desktopDestructive)
+                                .disabled(desktopStorageBusy)
+                        }
+                        Divider()
+                        settingRow("清除某个站点的 Cookie", subtitle: "退出该站点的登录与验证状态") {
+                            Button(access.tr("选择站点")) {
+                                desktopStorageAction {
+                                    guard let library = InstalledSources.library else { throw SiteReadError.malformed }
+                                    desktopSites = try await session.managedSites(library)
+                                    desktopChosenSite = ""
+                                    desktopAnswerSite = true
+                                    return ""
+                                }
+                            }
+                            .buttonStyle(.desktopSecondary)
+                            .disabled(desktopStorageBusy)
+                        }
+                        if desktopStorageBusy { ProgressView().controlSize(.small) }
+                        if !desktopStorageFeedback.isEmpty {
+                            Text(desktopStorageFeedback)
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
+                    settingsCard("备份与恢复", symbol: "externaldrive.badge.timemachine") {
+                        settingRow("本机备份", subtitle: "导出书库、设置、站点与登录状态") {
+                            Button(access.tr("打开")) { desktopBackup = true }
+                                .buttonStyle(.desktopSecondary)
+                        }
+                        if scheduledBackupFailed {
+                            Text(access.tr("导出失败，请重试"))
+                                .font(.system(size: 11))
+                                .foregroundStyle(.red)
+                        }
+                        if desktopStorageFeedback.hasPrefix(access.tr("已删除")) {
+                            Text(desktopStorageFeedback)
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+
+                settingsCard("语言", symbol: "character.bubble") {
+                    settingRow("界面语言") {
+                        DesktopMenuPicker(
+                            title: "",
+                            value: languageLabel,
+                            options: [
+                                DesktopMenuOption(id: "", label: access.tr("跟随系统")),
+                                DesktopMenuOption(id: "zh-Hans", label: "简体中文"),
+                                DesktopMenuOption(id: "zh-Hant", label: "繁體中文"),
+                                DesktopMenuOption(id: "en", label: "English"),
+                                DesktopMenuOption(id: "ja", label: "日本語"),
+                                DesktopMenuOption(id: "ko", label: "한국어"),
+                                DesktopMenuOption(id: "es", label: "Español"),
+                                DesktopMenuOption(id: "ru", label: "Русский"),
+                                DesktopMenuOption(id: "ar", label: "العربية")
+                            ],
+                            choose: { value in
+                                guard let encoded = try? JSONEncoder().encode(value) else { return }
+                                Task {
+                                    await access.updatePreference(
+                                        "language", json: String(decoding: encoded, as: UTF8.self))
+                                }
+                            }
+                        )
+                        .accessibilityIdentifier("settings-language")
+                    }
+                }
+
+                if session != nil, InstalledSources.library != nil {
+                    settingsCard("内容翻译", symbol: "character.book.closed") {
+                        DesktopToggle(isOn: Binding(
+                            get: { access.privacy?.autoTranslateContent == true },
+                            set: { active in
+                                Task { await access.updatePreference("autoTranslateContent", json: String(active)) }
+                            }
+                        ), tr: access.tr, label: "自动翻译可见内容")
+                        Text(access.tr("翻译时，所选标题、简介、标签、评论、正文、字幕、弹幕及搜索词会发送给 Google 翻译。已命中当前语言词包的内容不发送；账号凭据、Cookie 和阅读记录不作为翻译数据发送。"))
+                            .font(.system(size: 10))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Divider()
+                        settingRow("官方标签翻译包", subtitle: "安装、更新或删除站点词包") {
+                            Button(access.tr("翻译包管理")) { dictionaries = true }
+                                .buttonStyle(.desktopSecondary)
+                        }
+                    }
+                }
+
+                settingsCard("首页兴趣", symbol: "heart.text.square") {
+                    Text(access.tr("选择首页显示的内容分类"))
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 210, maximum: 320), spacing: 10)],
+                              alignment: .leading, spacing: 10) {
+                        ForEach(appleCategoryOptions) { option in
+                            DesktopToggle(isOn: Binding(
+                                get: { categories.contains(option.id) },
+                                set: { enabled in
+                                    var selected = categories
+                                    if enabled { selected.insert(option.id) }
+                                    else { selected.remove(option.id) }
+                                    guard !selected.isEmpty,
+                                          let data = try? JSONEncoder().encode(
+                                            selected == allCategories ? [] : selected.sorted()) else { return }
+                                    Task {
+                                        await access.updatePreference(
+                                            "homeCategories", json: String(decoding: data, as: UTF8.self))
+                                    }
+                                }
+                            ), tr: access.tr, label: option.label)
+                            .disabled(categories.count == 1 && categories.contains(option.id))
+                        }
+                    }
+                }
+
+                if access.failed {
+                    Text(access.tr("保存失败，请重试"))
+                        .font(.system(size: 12))
+                        .foregroundStyle(.red)
+                }
+            }
+            .frame(maxWidth: 980, alignment: .leading)
+            .padding(.horizontal, 28)
+            .padding(.top, 24)
+            .padding(.bottom, 40)
+            .frame(maxWidth: .infinity, alignment: .top)
+        }
+        .alert(access.tr("删除已读章节的下载"), isPresented: $desktopDeleteRead) {
+            Button(access.tr("取消"), role: .cancel) {}
+            Button(access.tr("删除"), role: .destructive) {
+                guard let session else { return }
+                desktopStorageAction {
+                    let count = try await downloads.removeRead(fallback: session)
+                    return access.tr("已删除 {value0} 个章节")
+                        .replacingOccurrences(of: "{value0}", with: String(count))
+                }
+            }
+        } message: {
+            Text(access.tr("只删除标记为已读的漫画章节，本地导入不受影响"))
+        }
+        .sheet(isPresented: $desktopAnswerSite) {
+            VStack(alignment: .leading, spacing: 14) {
+                Text(access.tr("清除哪个站点的 Cookie？"))
+                    .font(.system(size: 16, weight: .semibold, design: .serif))
+                DesktopMenuPicker(
+                    title: "",
+                    value: desktopSites.first { $0.id == desktopChosenSite }?.name ?? access.tr("选择站点"),
+                    options: desktopSites.map { DesktopMenuOption(id: $0.id, label: $0.name) },
+                    choose: { desktopChosenSite = $0 }
+                )
+                HStack {
+                    Button(access.tr("取消")) { desktopAnswerSite = false }
+                        .buttonStyle(.desktopSecondary)
+                    Spacer()
+                    Button(access.tr("清除"), role: .destructive) {
+                        guard let session,
+                              let selected = desktopSites.first(where: { $0.id == desktopChosenSite }),
+                              let library = InstalledSources.library else { return }
+                        desktopAnswerSite = false
+                        desktopStorageAction {
+                            try await session.clearCookies(library, source: selected.id)
+                            return access.tr("已清除 {value0} 的 Cookie")
+                                .replacingOccurrences(of: "{value0}", with: selected.name)
+                        }
+                    }
+                    .buttonStyle(.desktopDestructive)
+                    .disabled(desktopChosenSite.isEmpty || desktopStorageBusy)
+                }
+            }
+            .padding(20)
+            .frame(width: 380)
+        }
+        .sheet(isPresented: $desktopBackup) {
+            if let session {
+                DesktopBackupPanel(session: session, tr: access.tr)
+                    .frame(minWidth: 520, minHeight: 520)
+            }
+        }
+    }
+
+    private var languageLabel: String {
+        let value = access.privacy?.language.flatMap { $0 == "system" ? nil : $0 } ?? ""
+        return [
+            "": access.tr("跟随系统"), "zh-Hans": "简体中文", "zh-Hant": "繁體中文",
+            "en": "English", "ja": "日本語", "ko": "한국어", "es": "Español",
+            "ru": "Русский", "ar": "العربية"
+        ][value] ?? value
+    }
+
+    private func lockDelayLabel(_ seconds: Int) -> String {
+        switch seconds {
+        case 0: return access.tr("立即")
+        case 60: return access.tr("1 分钟")
+        case 300: return access.tr("5 分钟")
+        case 900: return access.tr("15 分钟")
+        default: return "\(seconds)s"
+        }
+    }
+    #endif
 }
+
+#if os(macOS)
+@MainActor private struct DesktopBackupPanel: View {
+    let session: ProgressSession
+    let tr: (String) -> String
+    @Environment(\.dismiss) private var dismiss
+    @State private var files: [URL] = []
+    @State private var hours = 24
+    @State private var copies = 3
+    @State private var creating = false
+    @State private var removing: URL?
+    @State private var busy = false
+    @State private var failed = false
+    @State private var library = true
+    @State private var settings = true
+    @State private var sources = true
+    @State private var credentials = false
+
+    private func refresh() async throws {
+        let prefs = try await session.backupPreferences()
+        hours = prefs.autoBackupHours ?? 24
+        copies = prefs.autoBackupKeep ?? 3
+        files = try await session.localBackups()
+    }
+
+    private func change(_ operation: @escaping () async throws -> Void) {
+        guard !busy else { return }
+        busy = true
+        failed = false
+        Task {
+            defer { busy = false }
+            do { try await operation(); try await refresh() }
+            catch { failed = true }
+        }
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                DesktopPageHeader(tr("备份与恢复"), subtitle: tr("导出本机备份或管理自动备份"), symbol: "externaldrive.badge.timemachine") {
+                    HStack(spacing: 8) {
+                        Button(tr("创建备份")) {
+                            library = true; settings = true; sources = true; credentials = false
+                            creating = true
+                        }
+                        .buttonStyle(.desktopPrimary)
+                        .accessibilityIdentifier("backup-create")
+                        Button(tr("完成")) { dismiss() }
+                            .buttonStyle(.desktopSecondary)
+                    }
+                }
+
+                DesktopCard {
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack {
+                            Text(tr("自动备份"))
+                                .font(.system(size: 13, weight: .medium))
+                            Spacer()
+                            DesktopMenuPicker(
+                                title: "",
+                                value: backupLabel(hours),
+                                options: [0, 12, 24, 72, 168].map {
+                                    DesktopMenuOption(id: String($0), label: backupLabel($0))
+                                },
+                                choose: { value in
+                                    guard let value = Int(value) else { return }
+                                    change { try await session.updateBackupInterval(value) }
+                                }
+                            )
+                        }
+                        Divider()
+                        HStack {
+                            Text(tr("保留份数"))
+                                .font(.system(size: 13, weight: .medium))
+                            Spacer()
+                            DesktopMenuPicker(
+                                title: "",
+                                value: String(copies),
+                                options: [1, 2, 3, 5, 10].map { DesktopMenuOption(id: String($0), label: String($0)) },
+                                choose: { value in
+                                    guard let value = Int(value) else { return }
+                                    change { try await session.updateBackupRetention(value) }
+                                }
+                            )
+                        }
+                    }
+                }
+
+                DesktopSectionHeader(title: "本机备份", detail: tr("{value0} 份").replacingOccurrences(of: "{value0}", with: String(files.count)), tr: tr)
+                VStack(spacing: 0) {
+                    ForEach(files, id: \.self) { url in
+                        HStack(spacing: 12) {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(Color.accentColor.opacity(0.1))
+                                Image(systemName: "doc.zipper")
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(Color.accentColor)
+                            }
+                            .frame(width: 30, height: 30)
+                            Text(url.lastPathComponent)
+                                .font(.system(size: 12))
+                                .textSelection(.enabled)
+                                .lineLimit(1)
+                            Spacer()
+                            FileShareButton(url: url, label: tr("分享"))
+                            Button(tr("删除"), role: .destructive) { removing = url }
+                                .buttonStyle(.desktopDestructive)
+                                .accessibilityIdentifier("backup-delete-" + url.lastPathComponent)
+                        }
+                        .padding(.horizontal, 14)
+                        .frame(height: 52)
+                        if url != files.last { Divider().padding(.leading, 56) }
+                    }
+                    if files.isEmpty {
+                        Text(tr("暂无本机备份"))
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 28)
+                    }
+                }
+                .background(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .fill(Color(nsColor: .controlBackgroundColor))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(Color.primary.opacity(0.07), lineWidth: 1)
+                )
+
+                if busy { ProgressView().controlSize(.small) }
+                if failed {
+                    Text(tr("操作失败，请重试"))
+                        .font(.system(size: 12))
+                        .foregroundStyle(.red)
+                }
+            }
+            .frame(maxWidth: 700, alignment: .leading)
+            .padding(24)
+            .frame(maxWidth: .infinity, alignment: .top)
+        }
+        .disabled(busy)
+        .interactiveDismissDisabled(busy)
+        .task { do { try await refresh() } catch { failed = true } }
+        .alert(tr("删除备份？"), isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+               presenting: removing) { url in
+            Button(tr("删除"), role: .destructive) { change { try await session.deleteBackup(url) } }
+            Button(tr("取消"), role: .cancel) {}
+        } message: { Text($0.lastPathComponent) }
+        .sheet(isPresented: $creating) {
+            VStack(alignment: .leading, spacing: 16) {
+                Text(tr("备份内容"))
+                    .font(.system(size: 16, weight: .semibold, design: .serif))
+                VStack(alignment: .leading, spacing: 12) {
+                    DesktopToggle(isOn: $library, tr: tr, label: "书库")
+                    Divider()
+                    DesktopToggle(isOn: $settings, tr: tr, label: "应用设置")
+                    Divider()
+                    DesktopToggle(isOn: $sources, tr: tr, label: "站点列表与站点设置")
+                    Divider()
+                    DesktopToggle(isOn: $credentials, tr: tr, label: "站点登录与确认状态")
+                        .disabled(!sources)
+                }
+                Text(tr("包含 Cookie、Token、插件私有数据和站点验证状态。文件未加密，请妥善保管；过期或绑定设备的会话可能需要重新验证。"))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Button(tr("取消")) { creating = false }
+                        .buttonStyle(.desktopSecondary)
+                    Spacer()
+                    Button(tr("创建备份")) {
+                        creating = false
+                        change {
+                            try await session.createBackup(library: library, settings: settings,
+                                                           sources: sources, credentials: credentials)
+                        }
+                    }
+                    .buttonStyle(.desktopPrimary)
+                    .disabled(!library && !settings && !sources)
+                    .accessibilityIdentifier("backup-create-confirm")
+                }
+            }
+            .padding(22)
+            .frame(width: 420)
+            .onChange(of: sources) { if !$0 { credentials = false } }
+        }
+    }
+
+    private func backupLabel(_ hours: Int) -> String {
+        tr([0: "关闭", 12: "每 12 小时", 24: "每天", 72: "每 3 天", 168: "每周"][hours] ?? "每 \(hours) 小时")
+    }
+}
+#endif
 
 @MainActor private struct AppleOnboardingPanel: View {
     @ObservedObject var access: LibraryAccess

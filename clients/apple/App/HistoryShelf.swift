@@ -233,6 +233,9 @@ import SwiftUI
                 StoredSiteDetails(session: session, source: work.source, workId: work.workId, title: work.title,
                                   locale: locale, incognito: incognito, tr: tr, back: { target = nil })
             } else {
+                #if os(macOS)
+                desktop
+                #else
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
                         Button(tr("返回")) { if selecting { clearSelection() } else { dismiss() } }.keyboardShortcut(.cancelAction)
@@ -286,10 +289,11 @@ import SwiftUI
                         List(visible, id: \.libraryID) { work in row(work) }
                     }
                 }.padding()
+                #endif
             }
         }
         #if os(macOS)
-        .frame(minWidth: 420, idealWidth: 560, minHeight: 320, idealHeight: 440)
+        .frame(minWidth: 760, idealWidth: 900, minHeight: 560, idealHeight: 680)
         #endif
         .disabled(busy)
         .interactiveDismissDisabled(selecting || busy || target != nil)
@@ -323,6 +327,328 @@ import SwiftUI
             Text(tr("从继续阅读与历史中移除，章节的已读状态会保留。") + "\n" + String(removal.count))
         }
     }
+
+    #if os(macOS)
+    private var desktop: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                desktopHeader
+                desktopFilters
+
+                if failed {
+                    HStack(spacing: 10) {
+                        Image(systemName: "exclamationmark.triangle")
+                            .foregroundStyle(.orange)
+                        Text(tr("操作失败，请重试")).font(.system(size: 12))
+                        Spacer()
+                        Button(tr("重试")) { revision += 1 }
+                            .buttonStyle(.desktopSecondary)
+                    }
+                    .padding(14)
+                    .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+
+                if loading {
+                    ProgressView()
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 54)
+                } else if visible.isEmpty {
+                    DesktopEmptyState(
+                        symbol: "clock.arrow.circlepath",
+                        title: "没有匹配的记录",
+                        detail: "打开作品后，浏览记录会显示在这里。",
+                        actionTitle: nil,
+                        action: nil,
+                        tr: tr
+                    )
+                } else if grid {
+                    LazyVGrid(
+                        columns: [GridItem(.adaptive(minimum: 150, maximum: 210), spacing: 12, alignment: .top)],
+                        alignment: .leading,
+                        spacing: 12
+                    ) {
+                        ForEach(visible, id: \.libraryID) { work in
+                            desktopGridCard(work)
+                        }
+                    }
+                } else {
+                    LazyVStack(spacing: 8) {
+                        ForEach(visible, id: \.libraryID) { work in
+                            desktopRow(work)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: 1040, alignment: .leading)
+            .padding(.horizontal, 24)
+            .padding(.top, 22)
+            .padding(.bottom, 28)
+            .frame(maxWidth: .infinity, alignment: .top)
+        }
+    }
+
+    private var desktopHeader: some View {
+        HStack(alignment: .top, spacing: 14) {
+            Button(tr("返回")) {
+                if selecting { clearSelection() } else { dismiss() }
+            }
+            .buttonStyle(.desktopSecondary)
+            .keyboardShortcut(.cancelAction)
+
+            ZStack {
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .fill(Color.accentColor.opacity(0.11))
+                Image(systemName: "clock.arrow.circlepath")
+                    .font(.system(size: 18, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+            }
+            .frame(width: 42, height: 42)
+
+            VStack(alignment: .leading, spacing: 3) {
+                Text(tr("浏览历史"))
+                    .font(.system(size: 27, weight: .semibold, design: .serif))
+                Text(tr("最近浏览的作品与阅读进度"))
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer(minLength: 12)
+
+            if selecting {
+                Button(tr("取消选择"), action: clearSelection)
+                    .buttonStyle(.desktopSecondary)
+                Button(tr("删除"), role: .destructive) {
+                    propose(scoped.filter { selected.contains($0.libraryID) })
+                }
+                .buttonStyle(.desktopDestructive)
+                .disabled(selected.isEmpty)
+            } else {
+                DesktopMenuPicker(
+                    title: "",
+                    value: tr("更多"),
+                    options: [
+                        DesktopMenuOption(id: "select", label: tr("批量选择")),
+                        DesktopMenuOption(id: "layout", label: tr(grid ? "切换为列表" : "切换为网格")),
+                        DesktopMenuOption(id: "clear", label: tr("清空历史"))
+                    ],
+                    choose: desktopMore
+                )
+            }
+        }
+    }
+
+    private var desktopFilters: some View {
+        DesktopCard(padding: 14) {
+            VStack(alignment: .leading, spacing: 12) {
+                DesktopSearchField(placeholder: tr("搜索历史"), text: $query)
+                    .onChange(of: query) { _ in clearSelection() }
+                HStack(spacing: 10) {
+                    DesktopMenuPicker(
+                        title: tr("内容范围"),
+                        value: scopeLabel,
+                        options: scopeOptions,
+                        choose: { value in
+                            scope = value == "all" ? .all : .domain(value)
+                            source = nil
+                            clearSelection()
+                        }
+                    )
+                    DesktopMenuPicker(
+                        title: tr("站点"),
+                        value: source ?? tr("全部"),
+                        options: [DesktopMenuOption(id: "", label: tr("全部"))]
+                            + sourceOptions.map { DesktopMenuOption(id: $0, label: $0) },
+                        choose: { value in
+                            source = value.isEmpty ? nil : value
+                            clearSelection()
+                        }
+                    )
+                    Spacer()
+                    if selecting {
+                        DesktopStatusPill(
+                            text: tr("已选择 {value0}").replacingOccurrences(of: "{value0}", with: String(selected.count)),
+                            color: .accentColor
+                        )
+                    } else {
+                        Text(tr("{value0} 条记录").replacingOccurrences(of: "{value0}", with: String(visible.count)))
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+    }
+
+    private var scopeLabel: String {
+        switch scope {
+        case .all:
+            return tr("全部")
+        case .domain(let id):
+            return tr(appleCategoryOptions.first { $0.id == id }?.label ?? id)
+        }
+    }
+
+    private var scopeOptions: [DesktopMenuOption] {
+        [DesktopMenuOption(id: "all", label: tr("全部"))]
+            + appleCategoryOptions
+                .filter { option in
+                    scope == .domain(option.id) || works.contains { domain($0) == option.id }
+                }
+                .map { DesktopMenuOption(id: $0.id, label: tr($0.label)) }
+    }
+
+    private var sourceOptions: [String] {
+        Array(Set(domainWorks.map(\.source))).sorted()
+    }
+
+    private func desktopMore(_ action: String) {
+        switch action {
+        case "select":
+            selecting = true
+        case "layout":
+            busy = true
+            Task {
+                defer { busy = false }
+                do {
+                    try await session.setHistoryGrid(!grid)
+                    grid.toggle()
+                } catch { failed = true }
+            }
+        case "clear":
+            propose(scoped)
+        default:
+            break
+        }
+    }
+
+    private func desktopRow(_ work: LibraryWork) -> some View {
+        let selected = selected.contains(work.libraryID)
+        return Button {
+            if selecting { mark(work) } else { target = work }
+        } label: {
+            HStack(spacing: 13) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color.accentColor.opacity(0.09))
+                    if selecting {
+                        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 19, weight: .medium))
+                            .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                    } else {
+                        Image(systemName: historyMediaSymbol(work.media))
+                            .font(.system(size: 18, weight: .medium))
+                            .foregroundStyle(Color.accentColor)
+                    }
+                }
+                .frame(width: 42, height: 42)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(work.title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    HStack(spacing: 7) {
+                        Text(work.source)
+                        if let domain = domain(work),
+                           let label = appleCategoryOptions.first(where: { $0.id == domain })?.label {
+                            Text("·")
+                            Text(tr(label))
+                        }
+                    }
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                }
+                Spacer(minLength: 12)
+                if work.favorite {
+                    Image(systemName: "heart.fill")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.accentColor)
+                }
+                if !selecting {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(.tertiary)
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 68)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .background(Color(nsColor: .controlBackgroundColor))
+        .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .stroke(selected && selecting ? Color.accentColor.opacity(0.4) : Color.primary.opacity(0.07), lineWidth: 1)
+        )
+        .contextMenu { Button(tr("批量选择")) { mark(work) } }
+        .accessibilityLabel(Text(work.title))
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+    }
+
+    private func desktopGridCard(_ work: LibraryWork) -> some View {
+        let selected = selected.contains(work.libraryID)
+        return Button {
+            if selecting { mark(work) } else { target = work }
+        } label: {
+            VStack(alignment: .leading, spacing: 0) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                        .fill(Color.accentColor.opacity(0.08))
+                    if selecting {
+                        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                            .font(.system(size: 26, weight: .medium))
+                            .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+                    } else {
+                        Image(systemName: historyMediaSymbol(work.media))
+                            .font(.system(size: 30, weight: .light))
+                            .foregroundStyle(Color.accentColor.opacity(0.85))
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 108)
+
+                Text(work.title)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 9)
+                Text(work.source)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .padding(.top, 2)
+            }
+            .padding(10)
+            .background(Color(nsColor: .controlBackgroundColor))
+            .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 13, style: .continuous)
+                    .stroke(selected && selecting ? Color.accentColor.opacity(0.4) : Color.primary.opacity(0.07), lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .contextMenu { Button(tr("批量选择")) { mark(work) } }
+        .accessibilityLabel(Text(work.title))
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+    }
+
+    private func historyMediaSymbol(_ media: String) -> String {
+        switch media {
+        case "comic", "novel", "bundle": return "book.closed"
+        case "video": return "play.rectangle"
+        case "voice": return "headphones"
+        case "game": return "gamecontroller"
+        case "article": return "doc.text"
+        default: return "square.grid.2x2"
+        }
+    }
+    #endif
 
     private func row(_ work: LibraryWork) -> some View {
         Button {

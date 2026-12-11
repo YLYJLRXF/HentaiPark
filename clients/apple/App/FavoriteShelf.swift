@@ -25,7 +25,11 @@ private extension View {
     @State private var busy = false
 
     var body: some View {
-        VStack(alignment: .leading) {
+        Group {
+            #if os(macOS)
+            desktopBody
+            #else
+            VStack(alignment: .leading) {
             HStack {
                 Button(tr("返回"), action: back)
                 Text(tr("管理分类")).font(.headline)
@@ -59,6 +63,8 @@ private extension View {
                 }
             } else if message == nil { ProgressView() }
             else { Button(tr("重试")) { revision += 1 } }
+            }
+            #endif
         }
         .disabled(busy)
         .task(id: revision) {
@@ -70,6 +76,25 @@ private extension View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .parkFavoritesChanged)) { _ in revision += 1 }
         .sheet(isPresented: $editing) {
+            #if os(macOS)
+            VStack(alignment: .leading, spacing: 16) {
+                Text(tr(target == nil ? "新建分类" : "重命名分类"))
+                    .font(.system(size: 17, weight: .semibold, design: .serif))
+                DesktopTextField(placeholder: tr("分类"), text: $draft)
+                    .onSubmit(save)
+                HStack(spacing: 8) {
+                    Spacer()
+                    Button(tr("取消")) { editing = false }
+                        .buttonStyle(.desktopSecondary)
+                        .keyboardShortcut(.cancelAction)
+                    Button(tr("确定"), action: save)
+                        .buttonStyle(.desktopPrimary)
+                        .keyboardShortcut(.defaultAction)
+                }
+            }
+            .padding(22)
+            .frame(width: 380)
+            #else
             VStack(alignment: .leading, spacing: 16) {
                 Text(tr(target == nil ? "新建分类" : "重命名分类")).font(.headline)
                 TextField(tr("分类"), text: $draft).textFieldStyle(.roundedBorder).onSubmit(save)
@@ -78,6 +103,7 @@ private extension View {
                     Button(tr("确定"), action: save).keyboardShortcut(.defaultAction)
                 }
             }.padding()
+            #endif
         }
         .alert(tr("删除分类「{value0}」？").replacingOccurrences(of: "{value0}", with: target?.name ?? ""), isPresented: $deleting) {
             Button(tr("取消"), role: .cancel) {}
@@ -86,6 +112,113 @@ private extension View {
             }
         } message: { Text(tr("分类中的作品不会被取消收藏；不再属于任何分类的作品会出现在\"默认\"中。")) }
     }
+
+    #if os(macOS)
+    private var desktopBody: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                DesktopPageHeader(
+                    tr("管理分类"),
+                    subtitle: tr("分类用于整理收藏和下载，一部作品可以同时属于多个分类"),
+                    symbol: "folder"
+                ) {
+                    HStack(spacing: 8) {
+                        Button(tr("新建分类")) { edit(nil) }
+                            .buttonStyle(.desktopPrimary)
+                            .disabled(rows == nil)
+                        Button(tr("返回"), action: back)
+                            .buttonStyle(.desktopSecondary)
+                    }
+                }
+
+                if let message {
+                    Text(tr(message))
+                        .font(.system(size: 11))
+                        .foregroundStyle(message.contains("失败") || message.contains("存在") ? .red : .secondary)
+                }
+
+                if let rows {
+                    if rows.isEmpty {
+                        DesktopEmptyState(
+                            symbol: "folder",
+                            title: "还没有分类",
+                            detail: "新建分类后，可以用它整理收藏和下载内容。",
+                            actionTitle: "新建分类",
+                            action: { edit(nil) },
+                            tr: tr
+                        )
+                    } else {
+                        LazyVStack(spacing: 8) {
+                            ForEach(rows, id: \.id) { row in
+                                HStack(spacing: 13) {
+                                    ZStack {
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .fill(Color.accentColor.opacity(0.09))
+                                        Image(systemName: "folder")
+                                            .font(.system(size: 16, weight: .medium))
+                                            .foregroundStyle(Color.accentColor)
+                                    }
+                                    .frame(width: 40, height: 40)
+
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(row.name)
+                                            .font(.system(size: 13, weight: .semibold))
+                                        Text(tr("{value0} 部作品").replacingOccurrences(
+                                            of: "{value0}", with: String(row.count)))
+                                            .font(.system(size: 11))
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    Spacer()
+                                    DesktopMenuPicker(
+                                        title: "",
+                                        value: tr("操作"),
+                                        options: [
+                                            DesktopMenuOption(id: "rename", label: tr("重命名")),
+                                            DesktopMenuOption(id: "up", label: tr("上移")),
+                                            DesktopMenuOption(id: "down", label: tr("下移")),
+                                            DesktopMenuOption(id: "delete", label: tr("删除"))
+                                        ],
+                                        choose: { action in
+                                            switch action {
+                                            case "rename": edit(row)
+                                            case "up": move(row.id, by: -1)
+                                            case "down": move(row.id, by: 1)
+                                            case "delete": target = row; deleting = true
+                                            default: break
+                                            }
+                                        }
+                                    )
+                                    .accessibilityLabel(tr("更多") + " · " + row.name)
+                                    .accessibilityIdentifier("category-menu-\(row.id)-\(row.name)")
+                                }
+                                .padding(.horizontal, 14)
+                                .frame(minHeight: 64)
+                                .background(Color(nsColor: .controlBackgroundColor))
+                                .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 13, style: .continuous)
+                                        .stroke(Color.primary.opacity(0.07), lineWidth: 1)
+                                )
+                            }
+                        }
+                    }
+                } else if message == nil {
+                    ProgressView()
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 48)
+                } else {
+                    Button(tr("重试")) { revision += 1 }
+                        .buttonStyle(.desktopSecondary)
+                }
+            }
+            .frame(maxWidth: 900, alignment: .leading)
+            .padding(.horizontal, 28)
+            .padding(.top, 24)
+            .padding(.bottom, 36)
+            .frame(maxWidth: .infinity, alignment: .top)
+        }
+    }
+    #endif
 
     private func edit(_ row: LibraryCategory?) {
         target = row; draft = row?.name ?? ""; message = nil; editing = true
@@ -456,9 +589,17 @@ private extension View {
             } else {
                 if searching || !options.term.isEmpty {
                     HStack {
+                        #if os(macOS)
+                        DesktopSearchField(placeholder: tr("搜索"), text: $options.term, compact: true)
+                            .accessibilityIdentifier("shelf-search")
+                        #else
                         TextField(tr("搜索"), text: $options.term).textFieldStyle(.roundedBorder)
                             .accessibilityIdentifier("shelf-search")
+                        #endif
                         Button(tr("取消")) { options.term = ""; searching = false }
+                            #if os(macOS)
+                            .buttonStyle(.desktopGhost)
+                            #endif
                     }
                 } else { action("搜索") { searching = true } }
                 action(options.grid ? "切换为列表" : "切换为网格") {
@@ -501,10 +642,29 @@ private extension View {
     }
 
     private func action(_ key: String, _ perform: @escaping () -> Void) -> some View {
+        #if os(macOS)
+        Button(action: perform) {
+            HStack(spacing: 8) {
+                Text(tr(key))
+                    .font(.system(size: 12, weight: .medium))
+                Spacer(minLength: 0)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 8, weight: .bold))
+                    .foregroundStyle(.tertiary)
+            }
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+            .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        #else
         Button(action: perform) {
             Text(tr(key)).frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 6).contentShape(Rectangle())
         }.buttonStyle(.borderless)
+        #endif
     }
 
     private var filterPanel: some View {

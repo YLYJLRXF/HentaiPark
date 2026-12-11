@@ -46,6 +46,9 @@ import SwiftUI
           destination = nil; retry += 1
         }.id(opened.event.key)
       } else {
+        #if os(macOS)
+        desktopBody
+        #else
         VStack(alignment: .leading) {
           HStack {
             Button(tr("返回")) {
@@ -182,6 +185,7 @@ import SwiftUI
             } else { ProgressView() }
           }.id(displayedPage)
         }
+        #endif
       }
     }.task(id: retry) {
       do {
@@ -221,6 +225,307 @@ import SwiftUI
     } message: { Text(tr("仅删除更新记录，保留订阅和已检查状态，不会重复推送已发现的内容。")) }
     .siteConfirmation(prompt, tr: tr).onDisappear { operation?.cancel() }
   }
+
+  #if os(macOS)
+  private var desktopBody: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 18) {
+        DesktopPageHeader(tr(showsEvents ? "订阅更新" : "订阅"),
+                          subtitle: tr("管理订阅目标，按计划检查新内容"),
+                          symbol: showsEvents ? "bell.badge" : "bell") {
+          HStack(spacing: 8) {
+            if fromSettings && showingRecords {
+              Button(tr("返回订阅设置")) {
+                showingRecords = false
+                if !pageStarts.isEmpty { run(page: []) {} }
+              }
+              .buttonStyle(.desktopSecondary)
+            } else {
+              Button(tr("返回"), action: back)
+                .buttonStyle(.desktopSecondary)
+            }
+            if showsEvents, let data, !data.events.isEmpty {
+              DesktopMenuPicker(
+                title: tr("管理"),
+                value: "",
+                options: [
+                  DesktopMenuOption(id: "read", label: tr("全部标为已读")),
+                  DesktopMenuOption(id: "clear", label: tr("清空订阅更新"))
+                ],
+                choose: { value in
+                  if value == "read" { run { try await session.readAllSubscriptionEvents() } }
+                  else { clearingEvents = true }
+                }
+              )
+              .disabled(operation != nil)
+            }
+            if showsTargets {
+              Button(tr("添加订阅")) { editor = SubscriptionDraft(original: nil) }
+                .buttonStyle(.desktopSecondary)
+                .disabled(operation != nil)
+            }
+          }
+        }
+
+        if let status {
+          DesktopCard(padding: 12) {
+            HStack(spacing: 8) {
+              Image(systemName: "info.circle")
+                .foregroundStyle(Color.accentColor)
+              Text(tr(status))
+                .font(.system(size: 12))
+              Spacer()
+              if data == nil {
+                Button(tr("重试")) { retry += 1 }
+                  .buttonStyle(.desktopSecondary)
+              }
+            }
+          }
+        }
+
+        if let data {
+          if fromSettings && !showingRecords {
+            Button(tr("订阅更新")) { showingRecords = true }
+              .buttonStyle(.desktopSecondary)
+          }
+          if showsTargets {
+            desktopAutoCheckCard
+          }
+
+          if showsEvents {
+            desktopEvents(data)
+          }
+
+          if showsTargets {
+            desktopTargets(data)
+          }
+        } else if status == nil {
+          ProgressView().frame(maxWidth: .infinity).padding(.vertical, 60)
+        }
+      }
+      .frame(maxWidth: 980, alignment: .leading)
+      .padding(.horizontal, 28)
+      .padding(.top, 24)
+      .padding(.bottom, 40)
+      .frame(maxWidth: .infinity, alignment: .top)
+    }
+  }
+
+  private var desktopAutoCheckCard: some View {
+    let values = Array(Set([0, 1, 3, 6, 12, 24, hours])).sorted()
+    return DesktopCard {
+      HStack(spacing: 14) {
+        ZStack {
+          RoundedRectangle(cornerRadius: 9, style: .continuous)
+            .fill(Color.accentColor.opacity(0.1))
+          Image(systemName: "clock")
+            .font(.system(size: 14, weight: .medium))
+            .foregroundStyle(Color.accentColor)
+        }
+        .frame(width: 34, height: 34)
+        VStack(alignment: .leading, spacing: 3) {
+          Text(tr("自动检查订阅"))
+            .font(.system(size: 13, weight: .medium))
+          Text(tr("定期检查订阅目标的新内容"))
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
+        }
+        Spacer()
+        DesktopMenuPicker(
+          title: "",
+          value: intervalLabel(hours),
+          options: values.map { DesktopMenuOption(id: String($0), label: intervalLabel($0)) },
+          choose: { value in
+            guard let next = Int(value) else { return }
+            setHours(next)
+          }
+        )
+        .disabled(operation != nil)
+        .accessibilityIdentifier("subscription-interval")
+        if operation != nil {
+          Button(tr("取消")) { operation?.cancel() }
+            .buttonStyle(.desktopSecondary)
+        } else {
+          Button(tr("检查订阅更新")) {
+            run {
+              guard let library = InstalledSources.library else { throw SiteReadError.malformed }
+              if try await !session.checkSubscriptions(library, force: true) {
+                status = "部分订阅检查失败，请查看订阅状态"
+              }
+            }
+          }
+          .buttonStyle(.desktopPrimary)
+        }
+      }
+    }
+  }
+
+  @ViewBuilder
+  private func desktopEvents(_ data: SubscriptionUpdates) -> some View {
+    if data.events.isEmpty {
+      DesktopEmptyState(symbol: "bell.slash", title: "暂无订阅更新",
+                        detail: "订阅目标发布新内容后会显示在这里。", tr: tr)
+    } else {
+      let events = Array(data.events.prefix(100))
+      VStack(alignment: .leading, spacing: 12) {
+        DesktopSectionHeader(title: "订阅更新",
+                             detail: tr("{value0} 条记录").replacingOccurrences(of: "{value0}", with: String(data.events.count)),
+                             tr: tr)
+        VStack(spacing: 0) {
+          ForEach(events) { event in
+            desktopEventRow(event)
+            if event.id != events.last?.id { Divider().padding(.leading, 56) }
+          }
+        }
+        .background(
+          RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .fill(Color(nsColor: .controlBackgroundColor))
+        )
+        .overlay(
+          RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .stroke(Color.primary.opacity(0.07), lineWidth: 1)
+        )
+        if !pageStarts.isEmpty || data.events.count > 100 {
+          HStack(spacing: 8) {
+            if !pageStarts.isEmpty {
+              Button(tr("上一页")) { run(page: Array(pageStarts.dropLast())) {} }
+                .buttonStyle(.desktopSecondary)
+            }
+            Spacer()
+            if data.events.count > 100 {
+              Button(tr("下一页")) { run(page: pageStarts + [data.events[99]]) {} }
+                .buttonStyle(.desktopSecondary)
+            }
+          }
+          .disabled(operation != nil)
+        }
+      }
+    }
+  }
+
+  private func desktopEventRow(_ event: SubscriptionUpdates.Event) -> some View {
+    HStack(spacing: 12) {
+      ZStack {
+        RoundedRectangle(cornerRadius: 8, style: .continuous)
+          .fill(Color.accentColor.opacity(event.unread ? 0.12 : 0.06))
+        Image(systemName: event.unread ? "bell.badge" : "bell")
+          .font(.system(size: 12, weight: .medium))
+          .foregroundStyle(event.unread ? Color.accentColor : Color.secondary)
+      }
+      .frame(width: 30, height: 30)
+      Button {
+        run { try await open(event) }
+      } label: {
+        VStack(alignment: .leading, spacing: 3) {
+          Text(event.title)
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(.primary)
+            .lineLimit(1)
+          Text(tr(event.unread ? "未读" : "已读"))
+            .font(.system(size: 10))
+            .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.plain)
+      .disabled(operation != nil)
+      if event.unread { DesktopStatusPill(text: tr("未读"), color: .accentColor) }
+      Button {
+        deletingEvent = event
+      } label: {
+        Image(systemName: "trash")
+          .font(.system(size: 11, weight: .medium))
+      }
+      .buttonStyle(.desktopGhost)
+      .foregroundStyle(.secondary)
+      .accessibilityLabel(tr("删除订阅更新") + " " + event.title)
+      .disabled(operation != nil)
+    }
+    .padding(.horizontal, 14)
+    .frame(height: 54)
+  }
+
+  @ViewBuilder
+  private func desktopTargets(_ data: SubscriptionUpdates) -> some View {
+    VStack(alignment: .leading, spacing: 12) {
+      DesktopSectionHeader(title: "订阅状态",
+                           detail: tr("{value0} 个目标").replacingOccurrences(of: "{value0}", with: String(data.targets.count)),
+                           tr: tr)
+      if data.targets.isEmpty {
+        DesktopEmptyState(symbol: "plus.circle", title: "还没有订阅",
+                          detail: "添加作者、标签或搜索条件后可定期检查更新。", actionTitle: "添加订阅",
+                          action: { editor = SubscriptionDraft(original: nil) }, tr: tr)
+      } else {
+        VStack(spacing: 0) {
+          ForEach(data.targets) { target in
+            desktopTargetRow(target)
+            if target.id != data.targets.last?.id { Divider().padding(.leading, 56) }
+          }
+        }
+        .background(
+          RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .fill(Color(nsColor: .controlBackgroundColor))
+        )
+        .overlay(
+          RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .stroke(Color.primary.opacity(0.07), lineWidth: 1)
+        )
+      }
+    }
+  }
+
+  private func desktopTargetRow(_ target: SubscriptionUpdates.Target) -> some View {
+    HStack(spacing: 12) {
+      ZStack {
+        RoundedRectangle(cornerRadius: 8, style: .continuous)
+          .fill(Color.accentColor.opacity(target.enabled ? 0.1 : 0.05))
+        Image(systemName: target.enabled ? "checkmark.circle" : "pause.circle")
+          .font(.system(size: 13, weight: .medium))
+          .foregroundStyle(target.enabled ? Color.accentColor : Color.secondary)
+      }
+      .frame(width: 30, height: 30)
+      VStack(alignment: .leading, spacing: 3) {
+        Text(target.label)
+          .font(.system(size: 13, weight: .medium))
+          .lineLimit(1)
+        Text(target.error.isEmpty
+             ? tr(target.enabled ? "检查已开启" : "检查已暂停")
+             : tr("检查失败：{code}").replacingOccurrences(of: "{code}", with: target.error))
+          .font(.system(size: 10))
+          .foregroundStyle(target.error.isEmpty ? Color.secondary : Color.red)
+      }
+      Spacer(minLength: 12)
+      DesktopMenuPicker(
+        title: "",
+        value: "",
+        options: [
+          DesktopMenuOption(id: "edit", label: tr("编辑订阅")),
+          DesktopMenuOption(id: "check", label: tr(target.enabled ? "暂停检查" : "恢复检查")),
+          DesktopMenuOption(id: "notify", label: tr(target.notify ? "关闭此订阅通知" : "开启此订阅通知")),
+          DesktopMenuOption(id: "remove", label: tr("移除订阅"))
+        ],
+        choose: { action in
+          switch action {
+          case "edit": editor = SubscriptionDraft(original: target)
+          case "check": run { try await session.setSubscriptionOption(target.id, check: !target.enabled) }
+          case "notify": run { try await session.setSubscriptionOption(target.id, notify: !target.notify) }
+          default: removing = target
+          }
+        }
+      )
+      .disabled(operation != nil)
+    }
+    .padding(.horizontal, 14)
+    .frame(height: 54)
+  }
+
+  private func intervalLabel(_ hours: Int) -> String {
+    hours == 0
+      ? tr("关闭")
+      : tr("每 {hours} 小时").replacingOccurrences(of: "{hours}", with: String(hours))
+  }
+  #endif
 
   private func open(_ event: SubscriptionUpdates.Event) async throws {
     guard let library = InstalledSources.library,

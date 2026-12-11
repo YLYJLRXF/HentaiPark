@@ -154,6 +154,9 @@ import SwiftUI
       (failures.isEmpty ? [] : [tr("未完成：{items}").replacingOccurrences(of:"{items}",with:failures.joined(separator:", "))])).joined(separator:"\n")
   }
   var body: some View {
+    #if os(macOS)
+    desktopBody
+    #else
     VStack(alignment: .leading) {
       HStack { Text(tr("翻译包管理")).font(.headline); Spacer(); Button(tr("返回")) { dismiss() } }
       List {
@@ -222,5 +225,185 @@ import SwiftUI
       Text(tr("移除 {site} 的 {language} 词库？").replacingOccurrences(of:"{site}",with:inventory?.names[selected] ?? selected)
         .replacingOccurrences(of:"{language}",with:language(locale)))
     }
+    #endif
   }
+
+  #if os(macOS)
+  private var desktopBody: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 18) {
+        DesktopPageHeader(tr("翻译包管理"), subtitle: tr("安装、更新或删除站点标签词包"), symbol: "character.book.closed") {
+          HStack(spacing: 8) {
+            Button(tr("检查官方可用词包")) {
+              run { _ = try await refresh(); message = tr("已更新可用词包列表") }
+            }
+            .buttonStyle(.desktopPrimary)
+            Button(tr("返回")) { dismiss() }
+              .buttonStyle(.desktopSecondary)
+          }
+        }
+        .disabled(operation != nil)
+
+        DesktopCard {
+          DesktopToggle(isOn: Binding(get: { reminders }, set: { enabled in
+            run {
+              try await session.setTagReminders(enabled)
+              if enabled { TagGuideSession.shared.deferred.removeAll() }
+            }
+          }), tr: tr, label: "提醒下载标签词库",
+              subtitle: "站点缺少当前语言词包时提示下载")
+        }
+
+        if !sites.isEmpty {
+          DesktopCard {
+            VStack(alignment: .leading, spacing: 14) {
+              HStack(spacing: 12) {
+                Text(tr("站点"))
+                  .font(.system(size: 12))
+                  .foregroundStyle(.secondary)
+                Spacer()
+                DesktopMenuPicker(
+                  title: "",
+                  value: inventory?.names[selected] ?? selected,
+                  options: sites.map {
+                    DesktopMenuOption(id: $0, label: inventory?.names[$0] ?? $0)
+                  },
+                  choose: { selected = $0 }
+                )
+                .accessibilityIdentifier("pack-site")
+              }
+              Divider()
+              HStack(spacing: 12) {
+                Text(tr("语言"))
+                  .font(.system(size: 12))
+                  .foregroundStyle(.secondary)
+                Spacer()
+                DesktopMenuPicker(
+                  title: "",
+                  value: language(locale),
+                  options: locales.map { DesktopMenuOption(id: $0, label: language($0)) },
+                  choose: { locale = $0 }
+                )
+                .accessibilityIdentifier("pack-language")
+              }
+              Text(tr("词包优先显示译文；未命中时按内容翻译开关处理，搜索与屏蔽仍使用原文"))
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+              Divider()
+              if inventory?.bundled.contains(key) == true {
+                let installed = inventory?.installed.contains(key) == true
+                settingActionRow(tr(installed ? "翻译包已安装" : "安装内置词包"),
+                                 detail: tr("使用应用内置词库")) {
+                  Button(tr(installed ? "已安装" : "安装")) {
+                    let target = key
+                    run {
+                      try await session.installTagPack(target, library: library, index: nil)
+                      message = tr("翻译包已安装")
+                    }
+                  }
+                  .buttonStyle(.desktopSecondary)
+                  .disabled(installed)
+                }
+              }
+              if let entry = available.first(where: { $0.source == selected && $0.locale == locale }) {
+                let resolved = localVersion?.key == key && localVersion?.revision == revision
+                let current = resolved && ((localVersion?.value).map {
+                  entry.version.compare($0, options: .numeric) != .orderedDescending
+                } ?? false)
+                Divider()
+                settingActionRow(tr("官方仓库"),
+                                 detail: current ? tr("已是最新版本") : entry.version) {
+                  Button(tr(current ? "已安装" : "下载更新")) {
+                    let target = key
+                    run {
+                      let index = try await refresh()
+                      try await session.installTagPack(target, library: library, index: index)
+                      message = tr("翻译包已安装")
+                    }
+                  }
+                  .buttonStyle(.desktopPrimary)
+                  .disabled(!resolved || current)
+                }
+              }
+              if inventory?.installed.contains(key) == true {
+                Divider()
+                settingActionRow(tr("移除词库"), detail: tr("删除本机已安装词包")) {
+                  Button(tr("移除"), role: .destructive) { removing = true }
+                    .buttonStyle(.desktopDestructive)
+                }
+              }
+              Divider()
+              settingActionRow(tr("下载全部站点的词包"),
+                               detail: language(locale)) {
+                Button(tr("开始下载")) {
+                  let lang = locale
+                  run { try await bulk(lang) }
+                }
+                .buttonStyle(.desktopSecondary)
+                .accessibilityIdentifier("pack-all-" + locale)
+              }
+            }
+          }
+        } else if inventory != nil {
+          DesktopEmptyState(symbol: "character.book.closed", title: "暂无可用词包",
+                            detail: "可使用内容翻译。", tr: tr)
+        }
+
+        if operation != nil { ProgressView().controlSize(.small) }
+        if let message {
+          Text(message)
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
+            .textSelection(.enabled)
+        }
+      }
+      .frame(maxWidth: 720, alignment: .leading)
+      .padding(24)
+      .frame(maxWidth: .infinity, alignment: .top)
+    }
+    .disabled(operation != nil)
+    .task { run {} }
+    .task(id: "\(selected)/\(locale)/\(revision)") {
+      let target = key
+      guard !target.source.isEmpty && !target.locale.isEmpty else { return }
+      let version = try? await session.dictionaryVersion(target)
+      if !Task.isCancelled { localVersion = (target, revision, version) }
+    }
+    .onChange(of: selected) { _ in normalize() }
+    .onReceive(NotificationCenter.default.publisher(for: .tagPackChanged)) { _ in
+      if operation == nil { run {} }
+    }
+    .onDisappear { operation?.cancel() }
+    .alert(tr("移除词库"), isPresented: $removing) {
+      Button(tr("取消"), role: .cancel) {}
+      Button(tr("移除词库"), role: .destructive) {
+        let target = key
+        run { try await session.removeTagPack(target); message = tr("词库已移除") }
+      }
+    } message: {
+      Text(tr("移除 {site} 的 {language} 词库？")
+        .replacingOccurrences(of: "{site}", with: inventory?.names[selected] ?? selected)
+        .replacingOccurrences(of: "{language}", with: language(locale)))
+    }
+  }
+
+  private func settingActionRow<Control: View>(
+    _ title: String, detail: String?, @ViewBuilder control: () -> Control
+  ) -> some View {
+    HStack(spacing: 12) {
+      VStack(alignment: .leading, spacing: 3) {
+        Text(title)
+          .font(.system(size: 13, weight: .medium))
+        if let detail {
+          Text(detail)
+            .font(.system(size: 11))
+            .foregroundStyle(.secondary)
+        }
+      }
+      Spacer(minLength: 12)
+      control()
+    }
+  }
+  #endif
 }
