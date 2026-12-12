@@ -8,6 +8,7 @@ import { mediaLabels } from '../browse-ui.js';
 import { CategoryEditor, ChapterDownloads } from '../collection-controls.js';
 import { WorkDetails, WorkFacts } from '../content-controls.js';
 import { CoverImage } from '../cover-image.js';
+import { MetadataCodeSearch } from '../ranking-search.js';
 import { GameResources, TavernSourcePanel } from '../extended-pages.js';
 import { t } from '../i18n.js';
 import { TranslateText } from '../language-tools.js';
@@ -327,15 +328,7 @@ export function WorkPage({
 
                 <div className="action-row">
                   {work.capabilities.metadataOnly && typeof work.workCode === 'string' && work.workCode ? (
-                    <a
-                      className="primary-link"
-                      href={'/search?q=' + encodeURIComponent(work.workCode) + '&scope=all'}
-                      onClick={(event) =>
-                        navigateClick(event, navigate, '/search?q=' + encodeURIComponent(work.workCode!) + '&scope=all')
-                      }
-                    >
-                      {t('用编号搜索')}
-                    </a>
+                    <MetadataCodeSearch category={work.category ?? ''} keyword={work.workCode} navigate={navigate} />
                   ) : null}
                   {primaryChapter ? (
                     <a

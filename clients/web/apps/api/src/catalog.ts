@@ -623,7 +623,27 @@ export class SourceCatalog {
     const workId=manifest.capabilities?.resolveLink ? contentText(await this.invoke(source,'resolveLink',{id},signal),4096) : id;
     return {source,workId,href:'/work/'+[source,workId].map(encodeURIComponent).join('/')};
   }
-  readingNavigation(source:string,workId:string,chapterId:string,cursor?:string){this.manifest(source);const current=this.db.db.prepare('SELECT sort,chapter_id FROM chapters WHERE source=? AND work_id=? AND chapter_id=?').get(source,workId,chapterId);if(!current)throw fail('NOT_FOUND',404);const offset=cursor===undefined?0:Number(cursor);if(!Number.isSafeInteger(offset)||offset<0||offset>100000)throw fail('BAD_REQUEST',400);const rows=this.db.db.prepare(`SELECT chapter_id,title,node_type FROM chapters WHERE source=? AND work_id=? AND ${listedChapter} AND json_extract(node_metadata_json,'$.postMediaId') IS NULL AND COALESCE(json_extract(node_metadata_json,'$.postText'),0)=0 ORDER BY sort,chapter_id LIMIT 201 OFFSET ?`).all(source,workId,offset),publicRow=(row:Row|undefined)=>row?{chapterId:row.chapter_id,title:row.title,nodeType:row.node_type}:null;return {previous:publicRow(this.db.db.prepare(`SELECT chapter_id,title FROM chapters WHERE source=? AND work_id=? AND ${listedChapter} AND json_extract(node_metadata_json,'$.postMediaId') IS NULL AND COALESCE(json_extract(node_metadata_json,'$.postText'),0)=0 AND (sort<? OR sort=? AND chapter_id<?) ORDER BY sort DESC,chapter_id DESC LIMIT 1`).get(source,workId,current.sort,current.sort,chapterId)),next:publicRow(this.db.db.prepare(`SELECT chapter_id,title FROM chapters WHERE source=? AND work_id=? AND ${listedChapter} AND json_extract(node_metadata_json,'$.postMediaId') IS NULL AND COALESCE(json_extract(node_metadata_json,'$.postText'),0)=0 AND (sort>? OR sort=? AND chapter_id>?) ORDER BY sort,chapter_id LIMIT 1`).get(source,workId,current.sort,current.sort,chapterId)),items:rows.slice(0,200).map(publicRow),page:{nextCursor:rows.length>200?String(offset+200):null}};}
+  readingNavigation(source:string,workId:string,chapterId:string,cursor?:string){
+    this.manifest(source);
+    const current=this.db.db.prepare(`SELECT c.sort,c.node_type,w.media_kind,json_extract(c.node_metadata_json,'$.directoryId') AS parent
+      FROM chapters c JOIN works w USING(source,work_id) WHERE c.source=? AND c.work_id=? AND c.chapter_id=?`).get(source,workId,chapterId);
+    if(!current)throw fail('NOT_FOUND',404);
+    const offset=cursor===undefined?0:Number(cursor);
+    if(!Number.isSafeInteger(offset)||offset<0||offset>100000)throw fail('BAD_REQUEST',400);
+    let scope=`source=? AND work_id=? AND ${listedChapter} AND json_extract(node_metadata_json,'$.postMediaId') IS NULL AND COALESCE(json_extract(node_metadata_json,'$.postText'),0)=0`;
+    const args:string[]=[source,workId];
+    if(current.media_kind==='voice' && (current.node_type==='audio'||current.node_type==='video')){
+      scope+=" AND node_type IN ('audio','video')";
+      if(typeof current.parent==='string' && current.parent.length){scope+=" AND json_extract(node_metadata_json,'$.directoryId')=?";args.push(current.parent);}
+      else {scope+=" AND chapter_id=?";args.push(chapterId);}
+    }
+    const fields='SELECT chapter_id,title,node_type FROM chapters WHERE '+scope;
+    const rows=this.db.db.prepare(fields+' ORDER BY sort,chapter_id LIMIT 201 OFFSET ?').all(...args,offset);
+    const publicRow=(row:Row|undefined)=>row?{chapterId:row.chapter_id,title:row.title,nodeType:row.node_type}:null;
+    const prior=this.db.db.prepare(fields+' AND (sort<? OR sort=? AND chapter_id<?) ORDER BY sort DESC,chapter_id DESC LIMIT 1').get(...args,current.sort,current.sort,chapterId);
+    const following=this.db.db.prepare(fields+' AND (sort>? OR sort=? AND chapter_id>?) ORDER BY sort,chapter_id LIMIT 1').get(...args,current.sort,current.sort,chapterId);
+    return {previous:publicRow(prior),next:publicRow(following),items:rows.slice(0,200).map(publicRow),page:{nextCursor:rows.length>200?String(offset+200):null}};
+  }
   async resolveInput(input:string,source?:string,signal?:AbortSignal){
     contentText(input,4096);const candidates:Row[]=[];const records=this.host.registry.list().filter(r=>r.enabled&&(!source||source===r.source)&&this.db.db.prepare('SELECT enabled FROM source_registry WHERE source=?').get(r.source)?.enabled!==0);
     for(const record of records){const manifest=record.manifest;const ids:string[]=[];for(const pattern of manifest.linkPatterns??[]){const regex=new RegExp(pattern,'g');for(const match of input.matchAll(regex)){if(ids.length>=100)throw fail('PARSE');const id=match[1]??match[0];if(id)ids.push(id);}}
