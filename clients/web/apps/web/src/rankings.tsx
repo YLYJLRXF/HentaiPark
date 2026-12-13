@@ -197,7 +197,9 @@ export function RankingsPage({ search, navigate }: { search: string; navigate: (
                 if (firstSrc) {
                   setDraftSource(firstSrc.source);
                   const bds = (firstSrc.manifest?.rankings as Array<{ key: string; category?: string }> | undefined) ?? [];
-                  setDraftBoard((bds.find((b) => !b.category || b.category === cat) ?? bds[0])?.key ?? '');
+                  const nextBoard = (bds.find((b) => !b.category || b.category === cat) ?? bds[0])?.key ?? '';
+                  if (draftSource !== firstSrc.source || draftBoard !== nextBoard) setDraftOptions({});
+                  setDraftBoard(nextBoard);
                 }
               }}
             >

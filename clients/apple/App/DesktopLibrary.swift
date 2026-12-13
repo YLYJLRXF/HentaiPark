@@ -21,18 +21,21 @@ struct DesktopSearchField: View {
   @Binding var text: String
   var submitTitle: String? = nil
   var compact = false
+  var queryFocus: FocusState<Bool>.Binding? = nil
   var onSubmit: (() -> Void)? = nil
   @FocusState private var focused: Bool
+
+  private var hasFocus: Bool { queryFocus?.wrappedValue ?? focused }
 
   var body: some View {
     HStack(spacing: 8) {
       Image(systemName: "magnifyingglass")
         .font(.system(size: compact ? 12 : 14, weight: .medium))
-        .foregroundStyle(focused ? Color.accentColor : .secondary)
+        .foregroundStyle(hasFocus ? Color.accentColor : .secondary)
       TextField(placeholder, text: $text)
         .textFieldStyle(.plain)
         .font(.system(size: compact ? 12 : 14))
-        .focused($focused)
+        .focused(queryFocus ?? $focused)
         .onSubmit { onSubmit?() }
       if !text.isEmpty {
         Button {
@@ -56,13 +59,13 @@ struct DesktopSearchField: View {
     .frame(height: compact ? 30 : 50)
     .background(
       RoundedRectangle(cornerRadius: compact ? 9 : 13, style: .continuous)
-        .fill(Color.primary.opacity(focused ? 0.07 : 0.045))
+        .fill(Color.primary.opacity(hasFocus ? 0.07 : 0.045))
     )
     .overlay(
       RoundedRectangle(cornerRadius: compact ? 9 : 13, style: .continuous)
-        .stroke(focused ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.08), lineWidth: 1)
+        .stroke(hasFocus ? Color.accentColor.opacity(0.45) : Color.primary.opacity(0.08), lineWidth: 1)
     )
-    .animation(.easeOut(duration: 0.14), value: focused)
+    .animation(.easeOut(duration: 0.14), value: hasFocus)
   }
 }
 
@@ -587,6 +590,7 @@ struct DesktopHomePage: View {
   @Binding var query: String
   let search: (String) -> Void
   let history: (String?) -> Void
+  let reverseImage: () -> Void
   let rankings: () -> Void
   let allSites: () -> Void
   let subscriptions: () -> Void
@@ -630,6 +634,9 @@ struct DesktopHomePage: View {
       VStack(alignment: .leading, spacing: 24) {
         DesktopPageHeader(tr("发现"), subtitle: tr("从内容分类、站点或跨站搜索开始浏览"), symbol: "sparkles") {
           HStack(spacing: 8) {
+            Button(tr("图片反搜"), action: reverseImage)
+              .buttonStyle(.desktopSecondary)
+              .accessibilityIdentifier("reverse-image")
             Button(tr("排行榜"), action: rankings)
               .buttonStyle(.desktopSecondary)
             Button(tr("全部站点"), action: allSites)
@@ -958,6 +965,7 @@ struct DesktopCollectionPage: View {
   let options: ShelfOptions
   let session: ProgressSession
   let tr: (String) -> String
+  let playlists: () -> Void
   let updates: () -> Void
   let subscriptions: () -> Void
   let manageCategories: () -> Void
@@ -979,6 +987,9 @@ struct DesktopCollectionPage: View {
       VStack(alignment: .leading, spacing: 20) {
         DesktopPageHeader(tr("收藏"), subtitle: tr("整理关注的作品、分类与更新"), symbol: "heart") {
           HStack(spacing: 8) {
+            Button(tr("播放列表"), action: playlists)
+              .buttonStyle(.desktopSecondary)
+              .accessibilityIdentifier("saved-author-playlists")
             Button(tr("书库更新"), action: updates)
               .buttonStyle(.desktopSecondary)
             Button(tr("订阅更新"), action: subscriptions)
