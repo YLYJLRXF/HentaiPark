@@ -36,6 +36,9 @@ import SwiftUI
           self.entry = nil
         }
       } else {
+        #if os(macOS)
+        desktopBody
+        #else
         VStack(alignment: .leading) {
           HStack {
             Button(tr("返回"), action: back)
@@ -97,6 +100,7 @@ import SwiftUI
             } else if !failed { ProgressView() }
           }
         }
+        #endif
       }
     }.task(id: category) {
       result = nil
@@ -105,6 +109,185 @@ import SwiftUI
       catch { if !Task.isCancelled { failed = true } }
     }.onDisappear { operation?.cancel() }
   }
+
+  #if os(macOS)
+  private var desktopBody: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 18) {
+        DesktopPageHeader(tr("书库更新"), subtitle: tr("检查收藏作品的章节更新与自动下载"), symbol: "arrow.triangle.2.circlepath") {
+          HStack(spacing: 8) {
+            Button(tr("返回"), action: back)
+              .buttonStyle(.desktopSecondary)
+            Button(tr("筛选")) { showFilters.toggle() }
+              .buttonStyle(.desktopSecondary)
+            if operation != nil {
+              Button(tr("取消")) { operation?.cancel() }
+                .buttonStyle(.desktopSecondary)
+            } else {
+              Button(tr("检查更新")) {
+                run {
+                  guard let library = InstalledSources.library else { throw SiteReadError.malformed }
+                  result = try await session.checkFavorites(library, category: category, force: true)
+                  if (result?.chapters ?? 0) > 0 { downloads.didEnqueue() }
+                }
+              }
+              .buttonStyle(.desktopPrimary)
+            }
+          }
+        }
+
+        DesktopCard(padding: 14) {
+          HStack(spacing: 12) {
+            Text(tr("分类"))
+              .font(.system(size: 12))
+              .foregroundStyle(.secondary)
+            if let data {
+              DesktopMenuPicker(
+                title: "",
+                value: category.flatMap { selected in data.categories.first { $0.id == selected }?.name } ?? tr("全部"),
+                options: [DesktopMenuOption(id: "", label: tr("全部"))]
+                  + data.categories.map { DesktopMenuOption(id: String($0.id), label: $0.name) },
+                choose: { value in category = Int64(value) }
+              )
+              .disabled(operation != nil)
+            } else {
+              ProgressView().controlSize(.small)
+            }
+            Spacer()
+            if operation != nil {
+              ProgressView().controlSize(.small)
+              Text(tr("正在检查书库更新"))
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+            } else if let result {
+              DesktopStatusPill(text: status(result), color: (result.failed ?? 0) > 0 ? .orange : .accentColor)
+            }
+          }
+        }
+
+        if showFilters, let prefs {
+          DesktopCard {
+            VStack(alignment: .leading, spacing: 14) {
+              Text(tr("更新筛选"))
+                .font(.system(size: 14, weight: .semibold, design: .serif))
+              DesktopToggle(isOn: Binding(get: { prefs.askCategoryOnFavorite == true }, set: { enabled in
+                run { try await session.askForFavoriteCategory(enabled) }
+              }), tr: tr, label: "收藏时选择分类")
+              Divider()
+              HStack {
+                Text(tr("书库更新"))
+                  .font(.system(size: 13, weight: .medium))
+                Spacer()
+                DesktopMenuPicker(
+                  title: "",
+                  value: intervalLabel(prefs.libraryUpdateHours ?? 0),
+                  options: Array(Set([0, 6, 12, 24, 48, 168, prefs.libraryUpdateHours ?? 0])).sorted().map {
+                    DesktopMenuOption(id: String($0), label: intervalLabel($0))
+                  },
+                  choose: { value in
+                    guard let hours = Int(value) else { return }
+                    run { try await session.setFavoriteInterval(hours) }
+                  }
+                )
+                .disabled(operation != nil)
+              }
+              Divider()
+              ForEach(FavoriteFilter.allCases, id: \.self) { filter in
+                DesktopToggle(isOn: Binding(get: { prefs.enabled(filter) }, set: { value in
+                  run { try await session.setFavoriteFilter(filter, enabled: value) }
+                }), tr: tr, label: label(filter))
+                if filter != FavoriteFilter.allCases.last { Divider() }
+              }
+            }
+          }
+          .disabled(operation != nil)
+        }
+
+        if failed {
+          HStack(spacing: 10) {
+            Text(tr("操作失败，请重试"))
+              .font(.system(size: 12))
+              .foregroundStyle(.red)
+            Button(tr("重试")) { run {} }
+              .buttonStyle(.desktopSecondary)
+          }
+        }
+
+        if let data {
+          if data.items.isEmpty {
+            DesktopEmptyState(symbol: "tray", title: "暂无书库更新",
+                              detail: "收藏的作品有新章节时会显示在这里。", tr: tr)
+          } else {
+            DesktopSectionHeader(title: "更新作品", detail: tr("{value0} 部作品").replacingOccurrences(of: "{value0}", with: String(data.items.count)), tr: tr)
+            VStack(spacing: 0) {
+              ForEach(data.items, id: \.self) { row in
+                Button {
+                  run {
+                    guard let library = InstalledSources.library,
+                      let installed = try await session.sites(library).first(where: { $0.key == row.source && $0.detail })
+                    else { throw SiteReadError.malformed }
+                    site = installed
+                    entry = row
+                  }
+                } label: {
+                  HStack(spacing: 12) {
+                    ZStack {
+                      RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(Color.accentColor.opacity(0.1))
+                      Image(systemName: "book.closed")
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(Color.accentColor)
+                    }
+                    .frame(width: 32, height: 32)
+                    VStack(alignment: .leading, spacing: 3) {
+                      Text(row.title)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                      Text(row.label)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    }
+                    Spacer(minLength: 12)
+                    Image(systemName: "chevron.right")
+                      .font(.system(size: 9, weight: .semibold))
+                      .foregroundStyle(.tertiary)
+                  }
+                  .padding(.horizontal, 14)
+                  .frame(height: 56)
+                  .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(operation != nil)
+                if row != data.items.last { Divider().padding(.leading, 58) }
+              }
+            }
+            .background(
+              RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(Color(nsColor: .controlBackgroundColor))
+            )
+            .overlay(
+              RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(Color.primary.opacity(0.07), lineWidth: 1)
+            )
+          }
+        } else if !failed {
+          ProgressView().frame(maxWidth: .infinity).padding(.vertical, 60)
+        }
+      }
+      .frame(maxWidth: 980, alignment: .leading)
+      .padding(.horizontal, 28)
+      .padding(.top, 24)
+      .padding(.bottom, 40)
+      .frame(maxWidth: .infinity, alignment: .top)
+    }
+  }
+
+  private func intervalLabel(_ hours: Int) -> String {
+    hours == 0 ? tr("关闭") : tr("每 {hours} 小时").replacingOccurrences(of: "{hours}", with: String(hours))
+  }
+  #endif
 
   private func label(_ filter: FavoriteFilter) -> String {
     switch filter {

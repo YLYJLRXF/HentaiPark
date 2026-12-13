@@ -1,5 +1,8 @@
 import ParkCore
 import SwiftUI
+#if os(macOS)
+import AppKit
+#endif
 
 @MainActor struct AggregateSearchPage: View {
   let session: ProgressSession
@@ -83,6 +86,9 @@ import SwiftUI
           self.selected = nil
         } }
       } else {
+        #if os(macOS)
+        desktopBody
+        #else
         VStack(alignment: .leading) {
           HStack {
             Button(tr("返回")) {
@@ -117,16 +123,7 @@ import SwiftUI
                 }
                 .pickerStyle(.menu)
                 .accessibilityIdentifier("aggregate-domain")
-                .onChange(of: selectedDomain) { _ in
-                  scope = nil
-                  active=nil;revealBlocked=false;hidePreviews=false
-                  rows = []
-                  term = ""
-                  query = ""
-                  history = []
-                  revision += 1
-                  reload += 1
-                }
+                .onChange(of: selectedDomain) { _ in domainChanged() }
               }
             }.padding(.horizontal)
           }
@@ -134,18 +131,7 @@ import SwiftUI
             HStack {Text(tr("保存失败，请重试"));Button(tr("重试")){editHistory(.read)}}.padding(.horizontal)
           }
           if !metadataOnly,scope != nil {
-            HStack{
-            Menu(tr("筛选")){
-              Button(tr(revealBlocked ? "隐藏被过滤内容":"显示被过滤内容")){
-                if revealBlocked {setReveal(false)}else{confirmReveal=true}
-              }
-              Button(tr(hidePreviews ? "显示预览内容":"隐藏预览内容")){hidePreviews.toggle()}
-            }.accessibilityIdentifier("aggregate-result-visibility")
-            if group==nil {
-              Button(tr("多语言搜索")){queryFocused=false;translatePrompt=true}
-                .disabled(query.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
-            }
-            }.padding(.horizontal)
+            HStack { resultControls }.padding(.horizontal)
           }
           if let status {
             Text(tr(status)).padding(.horizontal)
@@ -153,26 +139,7 @@ import SwiftUI
             else if referenceError{Button(tr("重试")){statusReset();revision+=1}}
           } else if scope == nil { ProgressView() }
           List {
-            if !referenceKey.isEmpty,choicesFor==referenceKey,!choices.isEmpty {
-              Section(header:Text(tr("选择作品"))){
-                ForEach(choices){hit in Button((hit.site.name ?? hit.site.key)+"  "+hit.work){queryFocused=false;direct=hit}}
-              }
-            }
-            if !suggestionKey.isEmpty && suggestionsFor==suggestionKey {
-              ForEach(suggestionSites){source in
-                if let words=suggestions[source.key],!words.isEmpty{
-                  Section(header:Text(source.name ?? source.key)){
-                    ForEach(words,id:\.keyword){suggestion in
-                      Button {
-                        queryFocused=false;suggestions=[:];suggestedRoute=(source,suggestion.keyword)
-                      } label: {
-                        VStack(alignment:.leading){Text(suggestion.label);if !suggestion.subtitle.isEmpty {Text(suggestion.subtitle).font(.caption).foregroundStyle(.secondary)}}
-                      }
-                    }
-                  }
-                }
-              }
-            }
+            searchMatches
             if group == nil && !incognito && !metadataOnly && query.isEmpty && !history.isEmpty {
               Section(header: Text(tr("搜索历史"))) {
                 ForEach(history,id: \.self) { word in
@@ -210,6 +177,7 @@ import SwiftUI
             if scope != nil && !term.isEmpty && rows.isEmpty { Text(tr("暂无内容")) }
           }
         }
+        #endif
       }
     }.task(id:referenceKey){
       let key=referenceKey;choices=[];choicesFor=[]
@@ -338,6 +306,333 @@ import SwiftUI
       SearchTranslationPanel(session:session,library:InstalledSources.library,original:query.trimmingCharacters(in:.whitespacesAndNewlines),tr:tr,
                              close:{translatePrompt=false},accepted:{words in translatePrompt=false;submit(translations:words)})
     }
+  }
+
+  #if os(macOS)
+  @ViewBuilder private var desktopBody: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 18) {
+        if let group, let row = rows.first(where: { $0.id == group }) {
+          DesktopPageHeader(row.site.name ?? row.id, subtitle: tr("该站点的全部搜索结果"),
+                            symbol: "text.magnifyingglass") {
+            Button(tr("返回搜索")) { self.group = nil }
+              .buttonStyle(.desktopSecondary)
+          }
+        } else {
+          DesktopPageHeader(tr("搜索"), subtitle: tr("跨站聚合搜索，结果按站点分组"),
+                            symbol: "magnifyingglass")
+        }
+
+        DesktopSearchField(placeholder: tr("搜索作品、标签、链接或番号"), text: $query,
+                           submitTitle: tr("搜索"), queryFocus: $queryFocused) {
+          submit()
+        }
+        .accessibilityIdentifier("aggregate-keyword")
+
+        HStack(spacing: 10) {
+          if group == nil && !metadataOnly && category == nil && !availableDomains.isEmpty {
+            DesktopMenuPicker(
+              title: tr("内容分类"),
+              value: selectedDomain,
+              options: [DesktopMenuOption(id: "", label: tr("全部分类"))]
+                + availableDomains.map { value in
+                  DesktopMenuOption(id: value,
+                                    label: tr(appleCategoryOptions.first { $0.id == value }?.label ?? value))
+                },
+              choose: { value in
+                selectedDomain = value
+                domainChanged()
+              }
+            )
+            .accessibilityIdentifier("aggregate-domain")
+          }
+          if metadataOnly && (!query.isEmpty || !term.isEmpty) {
+            Button(tr("清空")) {
+              query = ""
+              term = ""
+              group = nil
+              rows = []
+              initialConsumed = true
+              revision += 1
+            }
+            .buttonStyle(.desktopSecondary)
+            .accessibilityIdentifier("reference-clear-search")
+          } else if !metadataOnly {
+            pasteButton
+          }
+          if !metadataOnly && scope != nil {
+            resultControls
+              .buttonStyle(.desktopSecondary)
+          }
+          if group == nil && category == nil {
+            Button(tr("选择站点")) { excluded = scope?.excluded ?? []; choosing = true }
+              .buttonStyle(.desktopSecondary)
+              .disabled(scope == nil)
+          }
+          Spacer()
+        }
+
+        HStack {
+          if let status {
+            Text(tr(status)).font(.caption).foregroundStyle(.red)
+            if scope == nil {
+              Button(tr("重试")) { reload += 1 }
+                .buttonStyle(.desktopSecondary)
+            } else if referenceError {
+              Button(tr("重试")) { statusReset(); revision += 1 }
+                .buttonStyle(.desktopSecondary)
+            }
+          }
+          Spacer()
+          if !rows.isEmpty {
+            Text(tr("{value0} 个站点结果")
+              .replacingOccurrences(of: "{value0}", with: String(rows.reduce(0) { $0 + $1.items.count })))
+              .font(.caption)
+              .foregroundStyle(.secondary)
+          }
+        }
+
+        if historyError && !incognito {
+          HStack {
+            Text(tr("保存失败，请重试")).font(.caption).foregroundStyle(.red)
+            Button(tr("重试")) { editHistory(.read) }.buttonStyle(.desktopSecondary)
+          }
+        }
+
+        searchMatches
+
+        if group == nil && !incognito && !metadataOnly && query.isEmpty && !history.isEmpty {
+          searchHistoryCard
+        }
+
+        if scope == nil && status == nil {
+          HStack {
+            Spacer()
+            ProgressView()
+            Spacer()
+          }
+          .padding(.vertical, 60)
+        } else if rows.isEmpty && !term.isEmpty {
+          emptyResults
+        } else {
+          VStack(alignment: .leading, spacing: 20) {
+            ForEach(rows.filter { group == nil || $0.id == group }) { row in
+              resultGroup(row)
+            }
+          }
+        }
+      }
+      .frame(maxWidth: 1180, alignment: .leading)
+      .padding(.horizontal, 28)
+      .padding(.top, 24)
+      .padding(.bottom, 40)
+      .frame(maxWidth: .infinity, alignment: .top)
+    }
+  }
+
+  private var pasteButton: some View {
+    Button(tr("粘贴")) {
+      guard let text = NSPasteboard.general.string(forType: .string)?
+        .trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return }
+      query = text
+      submit()
+    }
+    .buttonStyle(.desktopSecondary)
+    .disabled(scope == nil)
+  }
+
+  private var searchHistoryCard: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      HStack {
+        Text(tr("搜索历史"))
+          .font(.system(size: 14, weight: .semibold))
+        Spacer()
+        Button(tr("清空"), role: .destructive) { editHistory(.clear) }
+          .buttonStyle(.desktopDestructive)
+          .font(.caption)
+      }
+      ForEach(Array(history.prefix(8)), id: \.self) { word in
+        if word != history.prefix(8).first { Divider() }
+        HStack(spacing: 10) {
+          Image(systemName: "clock.arrow.circlepath")
+            .font(.system(size: 11))
+            .foregroundStyle(.tertiary)
+          Button(word) {
+            query = word
+            submit()
+          }
+          .buttonStyle(.plain)
+          .font(.system(size: 12))
+          Spacer()
+          Button {
+            editHistory(.remove(term: word))
+          } label: {
+            Image(systemName: "xmark")
+              .font(.system(size: 10, weight: .semibold))
+              .foregroundStyle(.tertiary)
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel(tr("删除") + " " + word)
+        }
+        .padding(.vertical, 5)
+      }
+    }
+    .padding(14)
+    .background(
+      RoundedRectangle(cornerRadius: 14, style: .continuous)
+        .fill(Color(nsColor: .controlBackgroundColor))
+    )
+    .overlay(
+      RoundedRectangle(cornerRadius: 14, style: .continuous)
+        .stroke(Color.primary.opacity(0.07), lineWidth: 1)
+    )
+  }
+
+  private var emptyResults: some View {
+    VStack(spacing: 10) {
+      Image(systemName: "magnifyingglass")
+        .font(.system(size: 28, weight: .light))
+        .foregroundStyle(.secondary)
+      Text(tr("暂无内容"))
+        .font(.headline)
+      Text(tr("换个关键词，或调整搜索范围后重试。"))
+        .font(.caption)
+        .foregroundStyle(.secondary)
+    }
+    .frame(maxWidth: .infinity)
+    .padding(.vertical, 48)
+    .background(
+      RoundedRectangle(cornerRadius: 16, style: .continuous)
+        .fill(Color(nsColor: .controlBackgroundColor))
+    )
+  }
+
+  private func resultGroup(_ row: SiteSearchSection) -> some View {
+    let visible = row.items.filter { !hidePreviews || !$0.onlyPreviews }
+    return VStack(alignment: .leading, spacing: 10) {
+      HStack(spacing: 8) {
+        Text(row.site.name ?? row.site.key)
+          .font(.system(size: 15, weight: .semibold, design: .serif))
+        if row.busy { ProgressView().controlSize(.small) }
+        Spacer()
+        if row.hasNext && group == nil && rows.count > 1 {
+          Button(tr("查看全部结果")) { group = row.id }
+            .buttonStyle(.desktopSecondary)
+            .font(.system(size: 11))
+            .accessibilityHint(row.site.name ?? row.id)
+            .accessibilityIdentifier("results:" + row.id)
+        } else if row.hasNext {
+          Button(tr("加载更多")) { Task { await active?.more(site: row.id) } }
+            .buttonStyle(.desktopSecondary)
+            .font(.system(size: 11))
+        }
+      }
+      VStack(spacing: 0) {
+        ForEach(visible) { item in
+          resultRow(row, item)
+          if item.id != visible.last?.id { Divider().padding(.leading, 36) }
+        }
+      }
+      .background(
+        RoundedRectangle(cornerRadius: 14, style: .continuous)
+          .fill(Color(nsColor: .controlBackgroundColor))
+      )
+      .overlay(
+        RoundedRectangle(cornerRadius: 14, style: .continuous)
+          .stroke(Color.primary.opacity(0.07), lineWidth: 1)
+      )
+      if visible.isEmpty && !row.busy && row.error == nil {
+        Text(tr("暂无内容")).font(.caption).foregroundStyle(.secondary)
+      }
+      if let error = row.error {
+        HStack(spacing: 8) {
+          Text(tr(siteMessage(error))).font(.caption).foregroundStyle(.secondary)
+          Button(tr("重试")) { Task { await active?.more(site: row.id) } }
+            .controlSize(.small)
+        }
+      }
+    }
+  }
+
+  private func resultRow(_ row: SiteSearchSection, _ item: SiteWork) -> some View {
+    let openable = metadataOnly ? row.site.metadataDetail : row.site.detail
+    return Button {
+      guard openable else { return }
+      selected = (row.site, item)
+    } label: {
+      HStack(spacing: 10) {
+        Image(systemName: metadataOnly ? "doc.text" : "book.closed")
+          .font(.system(size: 12))
+          .foregroundStyle(Color.accentColor)
+          .frame(width: 20)
+        Text(item.title)
+          .font(.system(size: 12))
+          .foregroundStyle(openable ? .primary : .secondary)
+          .lineLimit(2)
+          .multilineTextAlignment(.leading)
+        Spacer(minLength: 8)
+        if openable {
+          Image(systemName: "chevron.right")
+            .font(.system(size: 9, weight: .semibold))
+            .foregroundStyle(.tertiary)
+        }
+      }
+      .padding(.horizontal, 12)
+      .padding(.vertical, 10)
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .disabled(!openable)
+  }
+  #endif
+
+  @ViewBuilder private var searchMatches: some View {
+    if !referenceKey.isEmpty,choicesFor==referenceKey,!choices.isEmpty {
+      Section(header:Text(tr("选择作品"))){
+        ForEach(choices){hit in Button((hit.site.name ?? hit.site.key)+"  "+hit.work){queryFocused=false;direct=hit}}
+      }
+    }
+    if !suggestionKey.isEmpty && suggestionsFor==suggestionKey {
+      ForEach(suggestionSites){source in
+        if let words=suggestions[source.key],!words.isEmpty{
+          Section(header:Text(source.name ?? source.key)){
+            ForEach(words,id:\.keyword){suggestion in
+              Button {
+                queryFocused=false;suggestions=[:];suggestedRoute=(source,suggestion.keyword)
+              } label: {
+                VStack(alignment:.leading){Text(suggestion.label);if !suggestion.subtitle.isEmpty {Text(suggestion.subtitle).font(.caption).foregroundStyle(.secondary)}}
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  @ViewBuilder private var resultControls: some View {
+    Menu(tr("筛选")){
+      Button(tr(revealBlocked ? "隐藏被过滤内容":"显示被过滤内容")){
+        if revealBlocked {setReveal(false)}else{confirmReveal=true}
+      }
+      Button(tr(hidePreviews ? "显示预览内容":"隐藏预览内容")){hidePreviews.toggle()}
+    }.accessibilityIdentifier("aggregate-result-visibility")
+    if group==nil {
+      Button(tr("多语言搜索")){queryFocused=false;translatePrompt=true}
+        .disabled(query.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+    }
+  }
+
+  private func domainChanged() {
+    scope = nil
+    active = nil
+    revealBlocked = false
+    hidePreviews = false
+    rows = []
+    term = ""
+    query = ""
+    history = []
+    revision += 1
+    reload += 1
   }
 
   private func setReveal(_ flag:Bool){
