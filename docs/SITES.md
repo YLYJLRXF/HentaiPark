@@ -32,7 +32,7 @@ Apple 客户端登录 E-Hentai 后，可在书库的「站点收藏」里按原�
 | 里番 | Hanime1 · Hanime.tv · Rule34Video · Iwara · HentaiHaven |
 | JAV | MissAV · JableTV · 123AV · SupJav |
 | 成人视频 | Pornhub · XVideos · xHamster · 91视频 · SpankBang · Eporner · Thumbzilla · iXXX · TubeSafari · 肉视频 |
-| 短视频 | Tik.porn · Fyptt · SOOP 短视频 · Pornhub Shorties · SWAG 短视频 · PopkonTV 短视频 · RedGifs · Fansly |
+| 短视频 | Tik.porn · TwiClip · Fyptt · SOOP 短视频 · Pornhub Shorties · SWAG 短视频 · PopkonTV 短视频 · RedGifs · Fansly |
 | AI 短剧 | 黄豆短剧 · 91短剧 · 黄果短剧 · 肉视频短剧 |
 | 录播 | KoreanBJ.club 录播 · SOOP 录播 · PopkonTV 录播 · CamwhoresBay 亚洲录播 |
 | 直播 | Stripchat 亚洲直播 · CAM4 · SOOP · XloveCam · SinParty |
@@ -61,7 +61,7 @@ ASMRHoney 支持视频合集、嵌套合集及图片附件。在线游戏会复�
 | 分类 | 站点 / 服务 |
 | --- | --- |
 | 市场榜 | FANZA、MGStage、FC2、天然むすめ、パコパコママ、Caribbeancom、一本道、DLsite、Toranoana |
-| 站点榜 | E-Hentai、JM、nhentai、WNACG、Hanime1、MissAV、JableTV、SupJav、JavMenu |
+| 站点榜 | E-Hentai、JM、nhentai、WNACG、Hanime1、MissAV、JableTV、SupJav、JavMenu、TwiClip |
 
 ## 图片反搜
 

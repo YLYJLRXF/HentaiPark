@@ -32,7 +32,7 @@
 | Хентай-аниме | Hanime1 · Hanime.tv · Rule34Video · Iwara · HentaiHaven |
 | JAV | MissAV · JableTV · 123AV · SupJav |
 | Видео для взрослых | Pornhub · XVideos · xHamster · 91porn · SpankBang · Eporner · Thumbzilla · iXXX · TubeSafari · 肉视频 |
-| Короткие видео | Tik.porn · Fyptt · SOOP 短视频 · Pornhub Shorties · SWAG 短视频 · PopkonTV 短视频 · RedGifs · Fansly |
+| Короткие видео | Tik.porn · TwiClip · Fyptt · SOOP 短视频 · Pornhub Shorties · SWAG 短视频 · PopkonTV 短视频 · RedGifs · Fansly |
 | ИИ-сериалы | 黄豆短剧 · 91短剧 · 黄果短剧 · 肉视频短剧 |
 | Записи | KoreanBJ.club 录播 · SOOP 录播 · PopkonTV 录播 · CamwhoresBay 亚洲录播 |
 | Трансляции | Stripchat 亚洲直播 · CAM4 · SOOP · XloveCam · SinParty |
@@ -61,7 +61,7 @@ ASMRHoney поддерживает видеоколлекции, вложенн�
 | Категория | Сайты / сервисы |
 | --- | --- |
 | Рыночные рейтинги | FANZA、MGStage、FC2、天然むすめ、パコパコママ、Caribbeancom、一本道、DLsite、Toranoana |
-| Рейтинги сайтов | E-Hentai、JM、nhentai、WNACG、Hanime1、MissAV、JableTV、SupJav、JavMenu |
+| Рейтинги сайтов | E-Hentai、JM、nhentai、WNACG、Hanime1、MissAV、JableTV、SupJav、JavMenu、TwiClip |
 
 ## Поиск по изображению
 

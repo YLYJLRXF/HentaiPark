@@ -464,6 +464,16 @@
       "minAppVersion": "0.13.6"
     },
     {
+      "key": "twiclip",
+      "name": "TwiClip",
+      "version": "0.0.1",
+      "type": "video",
+      "category": "shortvideo",
+      "file": "twiclip.js",
+      "description": "推特视频热榜",
+      "minAppVersion": "0.16.1"
+    },
+    {
       "key": "fyptt",
       "name": "Fyptt",
       "version": "0.0.8",

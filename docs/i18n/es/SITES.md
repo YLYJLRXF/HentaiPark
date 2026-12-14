@@ -32,7 +32,7 @@ Al iniciar sesión manualmente en PicACG (哔咔漫画), la aplicación conserva
 | Anime para adultos | Hanime1 · Hanime.tv · Rule34Video · Iwara · HentaiHaven |
 | JAV | MissAV · JableTV · 123AV · SupJav |
 | Vídeos para adultos | Pornhub · XVideos · xHamster · 91porn · SpankBang · Eporner · Thumbzilla · iXXX · TubeSafari · 肉视频 |
-| Vídeos cortos | Tik.porn · Fyptt · SOOP 短视频 · Pornhub Shorties · SWAG 短视频 · PopkonTV 短视频 · RedGifs · Fansly |
+| Vídeos cortos | Tik.porn · TwiClip · Fyptt · SOOP 短视频 · Pornhub Shorties · SWAG 短视频 · PopkonTV 短视频 · RedGifs · Fansly |
 | Dramas con IA | 黄豆短剧 · 91短剧 · 黄果短剧 · 肉视频短剧 |
 | Grabaciones | KoreanBJ.club 录播 · SOOP 录播 · PopkonTV 录播 · CamwhoresBay 亚洲录播 |
 | Directos | Stripchat 亚洲直播 · CAM4 · SOOP · XloveCam · SinParty |
@@ -61,7 +61,7 @@ El audio se puede descargar por obra, carpeta o archivo, con sus subtítulos aso
 | Categoría | Sitios / servicios |
 | --- | --- |
 | Listas comerciales | FANZA、MGStage、FC2、天然むすめ、パコパコママ、Caribbeancom、一本道、DLsite、Toranoana |
-| Listas de sitios | E-Hentai、JM、nhentai、WNACG、Hanime1、MissAV、JableTV、SupJav、JavMenu |
+| Listas de sitios | E-Hentai、JM、nhentai、WNACG、Hanime1、MissAV、JableTV、SupJav、JavMenu、TwiClip |
 
 ## Búsqueda inversa de imágenes
 
