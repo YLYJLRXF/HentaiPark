@@ -14,6 +14,8 @@ Enable **Remember filters** and apply your selection to reuse it the next time y
 
 On E-Hentai, nhentai, JM and WNACG, choose **Select tags** in the work details, select at least two tags, then search for works that have all of them. JM supports this for ordinary tags only.
 
+CamwhoresBay offers latest, most viewed, top rated, categories, tags and playlists. Rankings cover today, this week, this month or all time. Tabs with ▾ open filters.
+
 ## Supported sites
 
 | Category | Sites / services |

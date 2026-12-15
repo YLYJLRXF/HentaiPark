@@ -43,7 +43,7 @@ Park.register({
       '视频编号无效': 'معرّف الفيديو غير صالح', '播放器地址暂不可用': 'المشغل غير متاح', '搜索关键词过长': 'كلمة البحث طويلة جداً'
     }
   },
-  key: 'swag_shortvideo', name: 'SWAG 短视频', version: '0.0.7', minAppVersion: '0.13.6', type: 'video', category: 'shortvideo',
+  key: 'swag_shortvideo', name: 'SWAG 短视频', version: '0.0.8', minAppVersion: '0.13.6', type: 'video', category: 'shortvideo',
   color: '#e83e8c', description: '台湾与日本成人短视频，支持原生播放', language: 'zh-Hant',
   homepage: 'https://swag.live/', domains: ['swag.live'],
   network: {mode: 'native', origin: 'https://swag.live', vpnHint: true},
@@ -51,7 +51,7 @@ Park.register({
   imageHeaders: {Referer: 'https://swag.live/'},
   imageNetwork: {mode: 'browser', origin: 'https://public.swag.live', domains: ['public.swag.live']},
   idPattern: '^[a-f0-9]{24}$', linkPatterns: ['swag\\.live/(?:post|message)/([a-f0-9]{24})(?:[/?#]|$)'],
-  defaultFeed: 'recommend', feeds: [{key: 'recommend', label: '推荐'}],
+  defaultFeed: 'recommend', feeds: [{key: 'recommend', label: '推荐'}, {key: 'free', label:'免费热门'}],
   API: 'https://api.swag.live', PUBLIC: 'https://public.swag.live', BASE: 'https://swag.live',
   validId(value) {
     const id = String(value || '').toLowerCase();
@@ -110,8 +110,9 @@ Park.register({
     return {items, page, hasNext: data.length === 20};
   },
   async feed(key, req = {}) {
-    if (key !== 'recommend') throw Park.error('CONFIG', '未知视频列表');
-    return this.list('/feeds/shorts_curated', Math.max(1, Math.floor(Number(req.page) || 1)));
+    const feeds = {recommend: 'shorts_curated', free: 'shorts_free_trending'};
+    if (!Object.hasOwn(feeds, key)) throw Park.error('CONFIG', '未知视频列表');
+    return this.list('/feeds/' + feeds[key], Math.max(1, Math.floor(Number(req.page) || 1)));
   },
   async detail(id, preview) { return this.work(id, preview); },
   async videos(id) {

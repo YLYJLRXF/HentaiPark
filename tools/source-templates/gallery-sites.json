@@ -2,6 +2,7 @@
   {
     "site": {
       "key": "pixibb",
+      "networkMode": "auto",
       "name": "PixiBB",
       "domain": "pixibb.com",
       "home": "https://hub.pixibb.com",
@@ -40,34 +41,41 @@
     "i18n": {
       "zh-Hant": {
         "Cosplay 与写真图集，支持推荐、分类与搜索": "Cosplay 與寫真圖集，支援推薦、分類與搜尋",
-        "PixiBB": "PixiBB"
+        "PixiBB": "PixiBB",
+        "热门与最新图集": "熱門與最新圖集"
       },
       "ja": {
         "Cosplay 与写真图集，支持推荐、分类与搜索": "コスプレ・写真集。おすすめ・カテゴリ・検索に対応",
-        "PixiBB": "PixiBB"
+        "PixiBB": "PixiBB",
+        "热门与最新图集": "人気と新着のアルバム"
       },
       "ko": {
         "Cosplay 与写真图集，支持推荐、分类与搜索": "코스플레이 및 화보, 추천·분류·검색 지원",
-        "PixiBB": "PixiBB"
+        "PixiBB": "PixiBB",
+        "热门与最新图集": "인기 및 최신 앨범"
       },
       "en": {
         "Cosplay 与写真图集，支持推荐、分类与搜索": "Cosplay and photo galleries with recommendations, categories and search",
-        "PixiBB": "PixiBB"
+        "PixiBB": "PixiBB",
+        "热门与最新图集": "Popular & latest albums"
       },
       "es": {
         "Cosplay 与写真图集，支持推荐、分类与搜索": "Galerías de cosplay y fotografía con recomendaciones, categorías y búsqueda",
-        "PixiBB": "PixiBB"
+        "PixiBB": "PixiBB",
+        "热门与最新图集": "Álbumes populares y recientes"
       },
       "ru": {
         "Cosplay 与写真图集，支持推荐、分类与搜索": "Косплей и фотосессии: рекомендации, категории и поиск",
-        "PixiBB": "PixiBB"
+        "PixiBB": "PixiBB",
+        "热门与最新图集": "Популярные и новые альбомы"
       },
       "ar": {
         "Cosplay 与写真图集，支持推荐、分类与搜索": "معارض كوسبلاي وتصوير مع توصيات وتصنيفات وبحث",
-        "PixiBB": "PixiBB"
+        "PixiBB": "PixiBB",
+        "热门与最新图集": "الألبومات الرائجة والجديدة"
       }
     },
-    "version": "0.0.7"
+    "version": "0.0.9"
   },
   {
     "site": {
@@ -184,7 +192,7 @@
         "秀人网": "XiuRen"
       }
     },
-    "version": "0.0.9"
+    "version": "0.0.10"
   },
   {
     "site": {

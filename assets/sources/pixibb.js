@@ -3,6 +3,7 @@
   'use strict';
   const SITE = {
   "key": "pixibb",
+  "networkMode": "auto",
   "name": "PixiBB",
   "domain": "pixibb.com",
   "home": "https://hub.pixibb.com",
@@ -242,43 +243,135 @@
     return post;
   }
 
+  // Public featured rows link to independent galleries. The REST IDs are not
+  // interchangeable across hosts, so keep the site and the slug in the local key.
+  const publicAlbumId = /^(cosplay|sexy):([\p{L}\p{N}_-]{1,220})$/u;
+  function albumCards(source, doc, seen) {
+    const items = [];
+    for (const row of doc.querySelectorAll('.featured__post-single')) {
+      const a = row.querySelector('.post-title a[href]');
+      const href = a?.getAttribute('href'), label = Park.html.text(a);
+      if (!label || !hostAllowed(href)) continue;
+      const url = new URL(href);
+      if (row.querySelector('.post-cat')?.getAttribute('href') !== url.origin + '/albums/') continue;
+      const match = /^https:\/\/(cosplay|sexy)\.pixibb\.com\/([^/?#]+)\/$/.exec(url.href);
+      if (!match) continue;
+      let id;
+      try { id = match[1] + ':' + idValue(match[2]); } catch (_) { continue; }
+      if (!publicAlbumId.test(id) || seen.has(id) || (source.config.blockAI && /\bai\b/i.test(label))) continue;
+      const img = row.querySelector('.post-thumb img');
+      const cover = img?.getAttribute('data-src') || img?.getAttribute('src') || '';
+      seen.add(id);
+      items.push({id, title:label, cover:imageAllowed(cover) ? cover : '', url:url.href, coverAspect:0.75});
+    }
+    return items;
+  }
+  // /home/ is a fixed selection. Continue in the public archive linked by the
+  // site, without replaying the selection or treating it as a paged ranking.
+  async function featured(source, req) {
+    const page = pageNumber(req.page);
+    if (page > 1) return albumList(source, page, page - 1);
+    const doc = Park.html.parse(await source.http.text(SITE.home + SITE.popular));
+    const items = albumCards(source, doc, new Set());
+    if (!items.length) throw Park.error('PARSE','未找到图片推荐或热门列表');
+    const hasNext = [...doc.querySelectorAll('a[href]')].some(a =>
+      [SITE.home + '/albums/', '/albums/'].includes(a.getAttribute('href')));
+    return {items, page, hasNext};
+  }
+  async function albumList(source, page, batch) {
+    const items = [], seen = new Set();
+    let hasNext = false;
+    // Two 12-card archive pages per batch. Keep page jumps deterministic.
+    for (let n = batch * 2 - 1; n <= batch * 2; n++) {
+      const base = SITE.home + '/albums/';
+      const url = n === 1 ? base : base + 'page/' + n + '/';
+      const res = source.http.ensureOk(await source.http.get(url));
+      if (new URL(res.url || url).href !== url) throw Park.error('PARSE','图集数据格式无效');
+      const doc = Park.html.parse(res.body);
+      if (!doc.querySelector('.featured__post-single')) throw Park.error('PARSE','图集数据格式无效');
+      items.push(...albumCards(source, doc, seen));
+      const next = base + 'page/' + (n + 1) + '/';
+      hasNext = [...doc.querySelectorAll('.pagination_wrap a[href]')].some(a =>
+        [next, new URL(next).pathname].includes(a.getAttribute('href')));
+      if (!hasNext) break;
+    }
+    return {items, page, hasNext};
+  }
+  async function albumPage(source, id, page = 1) {
+    const m = publicAlbumId.exec(id);
+    if (!m || !Number.isInteger(page) || page < 1 || page > 100) throw Park.error('NOT_FOUND','图集编号无效');
+    const base = 'https://' + m[1] + '.pixibb.com/' + encodeURIComponent(m[2]) + '/';
+    const url = base + (page === 1 ? '' : page + '/');
+    const r = source.http.ensureOk(await source.http.get(url));
+    if (new URL(r.url || url).origin !== new URL(base).origin) throw Park.error('BLOCKED','访问受限');
+    const article = Park.html.parse(r.body).querySelector('article.post-details');
+    const title = Park.html.text(article?.querySelector('h1.post-main-title'));
+    const expected = m[1] === 'sexy' ? 'category-sexy-girls' : 'category-cosplay';
+    if (!title || !article.classList.contains(expected) ||
+        (source.config.blockAI && /(?:^|[\s_-])ai(?:$|[\s_-])/i.test(article.className + ' ' + title)))
+      throw Park.error('BLOCKED','此图集已被站点的筛选规则屏蔽');
+    const content = article.querySelector('.entry-content');
+    const pages = images({content:{rendered:content?.innerHTML || ''}});
+    if (!pages.length) throw Park.error('NOT_FOUND','此图集没有可用图片');
+    let last = 1;
+    for (const a of content.querySelectorAll('.page-links a[href]')) {
+      const link = a.getAttribute('href') || '';
+      const tail = link.startsWith(base) ? link.slice(base.length) : '';
+      if (/^[1-9]\d?\/$/.test(tail)) last = Math.max(last, Number(tail.slice(0,-1)));
+    }
+    return {url:base, title, pages, last};
+  }
+  async function albumDetail(source, id) {
+    const {url,title,pages,last} = await albumPage(source,id);
+    return {id,title,url,cover:pages[0].url,thumbnails:pages.map(p=>p.url),
+      chapters:Array.from({length:last},(_,i)=>({id:String(i+1),title:String(i+1)}))};
+  }
+
   Park.register({
     i18n: {
   "zh-Hant": {
     "Cosplay 与写真图集，支持推荐、分类与搜索": "Cosplay 與寫真圖集，支援推薦、分類與搜尋",
-    "PixiBB": "PixiBB"
+    "PixiBB": "PixiBB",
+    "热门与最新图集": "熱門與最新圖集"
   },
   "ja": {
     "Cosplay 与写真图集，支持推荐、分类与搜索": "コスプレ・写真集。おすすめ・カテゴリ・検索に対応",
-    "PixiBB": "PixiBB"
+    "PixiBB": "PixiBB",
+    "热门与最新图集": "人気と新着のアルバム"
   },
   "ko": {
     "Cosplay 与写真图集，支持推荐、分类与搜索": "코스플레이 및 화보, 추천·분류·검색 지원",
-    "PixiBB": "PixiBB"
+    "PixiBB": "PixiBB",
+    "热门与最新图集": "인기 및 최신 앨범"
   },
   "en": {
     "Cosplay 与写真图集，支持推荐、分类与搜索": "Cosplay and photo galleries with recommendations, categories and search",
-    "PixiBB": "PixiBB"
+    "PixiBB": "PixiBB",
+    "热门与最新图集": "Popular & latest albums"
   },
   "es": {
     "Cosplay 与写真图集，支持推荐、分类与搜索": "Galerías de cosplay y fotografía con recomendaciones, categorías y búsqueda",
-    "PixiBB": "PixiBB"
+    "PixiBB": "PixiBB",
+    "热门与最新图集": "Álbumes populares y recientes"
   },
   "ru": {
     "Cosplay 与写真图集，支持推荐、分类与搜索": "Косплей и фотосессии: рекомендации, категории и поиск",
-    "PixiBB": "PixiBB"
+    "PixiBB": "PixiBB",
+    "热门与最新图集": "Популярные и новые альбомы"
   },
   "ar": {
     "Cosplay 与写真图集，支持推荐、分类与搜索": "معارض كوسبلاي وتصوير مع توصيات وتصنيفات وبحث",
-    "PixiBB": "PixiBB"
+    "PixiBB": "PixiBB",
+    "热门与最新图集": "الألبومات الرائجة والجديدة"
   }
 },
-    key: SITE.key, name: SITE.name, version: '0.0.7', minAppVersion: '0.9.2', type: 'comic', category: 'gallery',
+    key: SITE.key, name: SITE.name, version: '0.0.9', minAppVersion: '0.9.2', type: 'comic', category: 'gallery',
     color: SITE.color, description: SITE.description, homepage: SITE.home, domains: [SITE.domain], language: SITE.language,
-    network: {mode: 'native', vpnHint: true}, imageHeaders: {Referer: SITE.home + '/'},
-    linkPatterns: [SITE.domain.replace(/\./g, '\\.') + '/([^/?#]+)(?:/|[?#]|$)'], idPattern: '^[1-9]\\d{0,14}$',
-    defaultFeed: SITE.key === 'pixibb' ? 'recommend' : 'popular',
+    network: {mode: 'auto', vpnHint: true}, imageHeaders: {Referer: SITE.home + '/'},
+    linkPatterns: [SITE.domain.replace(/\./g, '\\.') + '/([^/?#]+)(?:/|[?#]|$)'], idPattern: '^(?:[1-9]\\d{0,14}|(?:cosplay|sexy):[^/?#]{1,220})$',
+    defaultFeed: 'featured',
     feeds: [
+      {key:'featured', label:'热门与最新图集'},
       {key: SITE.key === 'pixibb' ? 'recommend' : 'popular', label: SITE.key === 'pixibb' ? '推荐' : '热门', options: filters},
       ...(SITE.month ? [{key: 'month', label: '本月热门', options: filters},
         {key: 'week', label: '本周热门', options: filters}] : []),
@@ -292,6 +385,8 @@
     searchHint: '搜索角色、作品名、模特或 Coser',
     settings: [{key: 'blockAI', label: '屏蔽 AI 图片', type: 'switch', default: true}],
     async feed(key, req) {
+      if (key === 'featured') return featured(this, req);
+      if (key === 'latest' && !req.options?.category && !req.options?.tag) return albumList(this, pageNumber(req.page), pageNumber(req.page));
       if (key === 'latest') return listing(this, req, req.options || {});
       if (key === 'popular' && SITE.key !== 'pixibb' || key === 'recommend' && SITE.key === 'pixibb') return popular(this, req, SITE.popular);
       if (key === 'month' && SITE.month) return popular(this, req, SITE.month);
@@ -333,6 +428,7 @@
       return {items, hasNext: totalPages !== null && page < totalPages, ...(total !== null ? {total} : {})};
     },
     async detail(id) {
+      if (publicAlbumId.test(id)) return albumDetail(this, id);
       const post = await getPost(this, id), entry = item(post);
       const groups = ['category', 'post_tag'].map(taxonomy => ({namespace: taxonomy === 'category' ? 'category' : 'tag',
         label: taxonomy === 'category' ? '分类' : '标签', tags: terms(post, taxonomy).map(term => ({name: text(term.name), keyword: '',
@@ -341,7 +437,9 @@
         thumbnails: images(post).map(page => page.url),
         description: text(post.excerpt && post.excerpt.rendered), tags: groups};
     },
-    async chapter(id) { return {pages: images(await getPost(this, id))}; },
+    async chapter(id, chapterId) {
+      if (publicAlbumId.test(id)) return {pages:(await albumPage(this,id,Number(chapterId || 1))).pages};
+      return {pages: images(await getPost(this, id))}; },
   });
 })();
 

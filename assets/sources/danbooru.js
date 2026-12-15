@@ -41,13 +41,16 @@ const tagsFrom = (post) => {
 const readable = post => !post.is_deleted && !post.is_banned && ['jpg','jpeg','png','gif','webp','avif'].includes(post.file_ext) && !!post.file_url;
 const postItem = (post) => {
   if (!post || !post.id) throw Park.error('PARSE', 'Danbooru 返回无效数据');
-  const cover = danImage(post.preview_file_url || post.large_file_url || post.file_url);
+  const variants = Array.isArray(post.media_asset?.variants) ? post.media_asset.variants : [];
+  const preview = type => danImage(variants.find(v => v?.type === type)?.url);
+  const cover = preview('360x360') || danImage(post.preview_file_url) || danImage(post.large_file_url) || danImage(post.file_url);
+  const coverLarge = preview('720x720');
   if (!cover) throw Park.error('PARSE', 'Danbooru 返回无效数据');
   const characters = String(post.tag_string_character || '').split(/\s+/).filter(Boolean);
   const copyright = String(post.tag_string_copyright || '').split(/\s+/).filter(Boolean);
   return {
     id: idOf(post.id), title: characters.concat(copyright).map(name=>name.replace(/_/g,' ')).join('、') || 'Danbooru ' + post.id,
-    cover, url: DAN_API + '/posts/' + post.id,
+    cover, ...(coverLarge ? {coverLarge} : {}), url: DAN_API + '/posts/' + post.id,
     subtitle: 'rating:' + post.rating, likes: Number(post.fav_count) || 0, contentRating: ratingOf(post.rating), coverRating: ratingOf(post.rating),
     coverAspect: post.image_width && post.image_height ? post.image_width/post.image_height : null,
     authors: String(post.tag_string_artist || '').split(/\s+/).filter(Boolean), uploaded: post.created_at || '',
@@ -128,7 +131,7 @@ Park.register({
       "Danbooru 帖子没有可用原图": "لا تتوفر صورة أصلية لهذا المنشور في Danbooru"
     }
   },
-  key: 'danbooru', name: 'Danbooru', version: '0.0.9', minAppVersion: '0.10.5', apiVersion: 2,
+  key: 'danbooru', name: 'Danbooru', version: '0.0.11', minAppVersion: '0.10.5', apiVersion: 2,
   type: 'comic', category: 'illustration', color: '#3B73AF',
   homepage: DAN_API, description: '二次元图片图集，保留站内安全、擦边与 R18 分级',
   domains: ['donmai.us'], imageHeaders: {'User-Agent': DAN_UA},
@@ -141,9 +144,27 @@ Park.register({
   searchCommonFilters: {score: {range: true}, favorites: {range: true}},
   linkPatterns: ['danbooru\\.donmai\\.us/posts/(\\d+)'], idPattern: '^(\\d{1,12})$',
   searchHint: '支持原站标签及 rating:g/s/q/e；匿名搜索最多两个普通标签，标签内空格请用下划线',
-  async listing(path, params, page) {
-    const data = await this.http.json(DAN_API + path, { params: { ...params, page: pageOf(page), limit: 20 } });
-    if (!Array.isArray(data)) throw Park.error('PARSE', 'Danbooru 返回无效数据');
+  async listing(path, params, page, alternate, cursor) {
+    const load = async tags => {
+      const data = await this.http.json(DAN_API + path, {params: {...params, tags, page: pageOf(page), limit: 20}});
+      if (!Array.isArray(data)) throw Park.error('PARSE', 'Danbooru 返回无效数据');
+      return data;
+    };
+    let joined = !!alternate && pageOf(page) > 1 && cursor === 'joined:' + pageOf(page);
+    let data, limitError;
+    try {
+      data = await load(joined ? alternate : params.tags);
+    } catch (e) {
+      // Anonymous requests can hit the tag cap when a sort is included.
+      if (!alternate || pageOf(page) !== 1 || e.status !== 422 ||
+          !/cannot search for more than \d+ tags/i.test(e.body || '')) throw e;
+      limitError = e;
+    }
+    if (alternate && pageOf(page) === 1 && (limitError || !data.length)) {
+      data = await load(alternate);
+      if (limitError && !data.length) throw limitError;
+      joined = true;
+    }
     const items=[];
     for (const post of data) {
       if (!post || !Number.isSafeInteger(post.id) || !['g','s','q','e'].includes(post.rating)) throw Park.error('PARSE','Danbooru 返回无效数据');
@@ -151,7 +172,8 @@ Park.register({
       if (!danImage(post.file_url)) throw Park.error('PARSE','Danbooru 返回无效数据');
       items.push(postItem(post));
     }
-    return {items,page:pageOf(page),hasNext:data.length>=20};
+    return {items, page: pageOf(page), hasNext: data.length >= 20,
+      ...(joined && data.length >= 20 ? {cursor: 'joined:' + (pageOf(page) + 1)} : {})};
   },
   async feed(key, req) {
     if (key === 'category') return this.listing('/posts.json', {tags: filterTags('', {sort: 'date', ...req.options}, req.common)}, req.page);
@@ -161,7 +183,11 @@ Park.register({
   async search(req) {
     const keyword = filterTags(req.keyword, req.filters, req.common);
     if (!keyword) return { items: [], page: 1, hasNext: false };
-    return this.listing('/posts.json', {tags:keyword}, req.page);
+    const text = String(req.keyword || '').trim();
+    const phrase = /^[a-z0-9][a-z0-9-]*(?:\s+[a-z0-9][a-z0-9-]*)+$/i.test(text) &&
+      !/\b(?:or|and|not)\b/i.test(text) ? text.replace(/\s+/g, '_') : '';
+    const alternate = phrase && filterTags(phrase, req.filters, req.common);
+    return this.listing('/posts.json', {tags: keyword}, req.page, alternate, req.cursor);
   },
   async searchSuggestions(keyword) {
     const match = /^(.*\s)?(-?)([^\s:]+)$/.exec(String(keyword || ''));

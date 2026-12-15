@@ -36,7 +36,7 @@ Park.register({
       '录播请求失败': 'فشل طلب التسجيل', '录播数据无效': 'بيانات التسجيل غير صالحة', '录播不存在': 'التسجيل غير موجود',
     },
   },
-  key: 'koreanbj_recording', name: 'KoreanBJ.club 录播', version: '0.0.8', minAppVersion: '0.13.6', type: 'video', category: 'recording',
+  key: 'koreanbj_recording', name: 'KoreanBJ.club 录播', version: '0.0.9', minAppVersion: '0.13.6', type: 'video', category: 'recording',
   color: '#8d2738', description: '韩国主播录播，支持热门、分页、搜索与原生播放', language: 'ko',
   homepage: 'https://ww1.koreanbj.club/', domains: ['koreanbj.club'],
   network: {mode: 'auto', vpnHint: true},
@@ -98,6 +98,11 @@ Park.register({
   },
   async list(path, page) {
     const doc = this.document(await this.text(this.pagePath(path, page)));
+    // An empty WordPress search page can also contain unrelated recommendations.
+    if (path.startsWith('/?s=') && doc.querySelector('#searchform') &&
+        doc.querySelector('body.search-no-results, .no-results') &&
+        /nothing found/i.test(Park.html.text(doc.body)))
+      return {items: [], page, hasNext: false};
     const items = [...doc.querySelectorAll('article.loop-video')].map(article => this.card(article)).filter(Boolean);
     const sitePage = doc.querySelector('#searchform, .videos-list, article.loop-video') &&
       /korean\s*bj/i.test(String(doc.querySelector('title')?.textContent || ''));

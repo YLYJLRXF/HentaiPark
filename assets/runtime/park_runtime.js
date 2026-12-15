@@ -724,6 +724,7 @@
             hint: def.account.hint || '',
             fields: pick(def.account.fields || []),
             loginUrl: def.account.loginUrl || '',
+            ...(def.account.browserHint ? {browserHint: String(def.account.browserHint)} : {}),
             loginDomains: Array.isArray(def.account.loginDomains) ? def.account.loginDomains.map(String) : [],
             cookieUrl: def.account.cookieUrl || '',
             requiredCookies: def.account.requiredCookies || [],
@@ -781,6 +782,7 @@
         resolveGameResource: typeof def.resolveGameResource === 'function',
         thumbnails: typeof def.thumbnails === 'function',
         status: !!(def.account && typeof def.account.status === 'function'),
+        browserLogin: !!(def.account && typeof def.account.browserLogin === 'function'),
       },
     };
   }

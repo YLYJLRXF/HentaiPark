@@ -14,6 +14,8 @@ Activa **Recordar filtros** y aplica la selección para recuperarla al volver a 
 
 En la ficha de una obra de E-Hentai, nhentai, JM o WNACG, pulsa **Seleccionar etiquetas**, elige dos o más y busca obras que las tengan todas. En JM solo se pueden combinar etiquetas normales.
 
+CamwhoresBay incluye novedades, más vistos, mejor valorados, categorías, etiquetas y listas. Los rankings abarcan hoy, esta semana, este mes o todo el historial. Las pestañas con ▾ abren filtros.
+
 ## Sitios compatibles
 
 | Categoría | Sitios / servicios |

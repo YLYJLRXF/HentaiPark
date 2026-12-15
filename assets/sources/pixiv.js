@@ -73,7 +73,7 @@
       "ru": {"Pixiv Cookie 格式无效":"Некорректный формат Cookie Pixiv","Pixiv 作品编号无效":"Некорректный ID произведения Pixiv","Pixiv 动图暂不支持，请在站点查看":"Анимации Pixiv пока не поддерживаются. Смотрите их на сайте","Pixiv 筛选参数无效":"Некорректные параметры фильтра Pixiv","Pixiv 请求失败，请检查网络后重试":"Запрос Pixiv не удался. Проверьте сеть и повторите","Pixiv 账号":"Аккаунт Pixiv","Pixiv 返回的数据无效，请稍后重试":"Pixiv вернул некорректные данные. Повторите позже","作品类型":"Тип произведения","内容分级":"Возрастной рейтинг","匹配方式":"Режим совпадения","插画":"Иллюстрация","插画与漫画社区，支持个性化推荐、排行、搜索和多页原图阅读":"Сообщество иллюстраций и манги: рекомендации, рейтинги, поиск и многостраничные оригиналы","标签完全匹配":"Точное совпадение тега","标签部分匹配":"Частичное совпадение тега","标题与简介":"Название и описание","每日":"Ежедневно","站点默认":"По умолчанию на сайте","粘贴 Pixiv 的 PHPSESSID 值":"Вставьте значение PHPSESSID Pixiv","请登录 Pixiv；Cookie 可能已过期，R-18 内容还需在站点开启显示权限":"Войдите в Pixiv. Возможно, Cookie истёк; для R-18 также разрешите показ на сайте","输入关键词或标签，可筛选漫画、插画与 R-18 内容":"Введите слова или теги; фильтруйте мангу, иллюстрации и контент R-18","默认作品类型":"Тип произведений по умолчанию","登录可获得个性化推荐、点赞与收藏；R-18 内容需开启显示权限。Cookie 仅保存在本机。":"Войдите для персональных рекомендаций, отметок «Нравится» и закладок. Включите показ R-18 в настройках. Cookie хранятся только на устройстве.","作者其他作品":"Другие работы автора","原站不支持取消点赞":"Сайт не поддерживает отмену отметки «Нравится»"},
       "ar": {"Pixiv Cookie 格式无效":"تنسيق Cookie الخاص بـ Pixiv غير صالح","Pixiv 作品编号无效":"معرّف عمل Pixiv غير صالح","Pixiv 动图暂不支持，请在站点查看":"رسوم Pixiv المتحركة غير مدعومة حالياً. شاهدها في الموقع","Pixiv 筛选参数无效":"معلمات تصفية Pixiv غير صالحة","Pixiv 请求失败，请检查网络后重试":"فشل طلب Pixiv. تحقّق من الشبكة وحاول مجدداً","Pixiv 账号":"حساب Pixiv","Pixiv 返回的数据无效，请稍后重试":"أعاد Pixiv بيانات غير صالحة. حاول لاحقاً","作品类型":"نوع العمل","内容分级":"تصنيف المحتوى","匹配方式":"طريقة المطابقة","插画":"رسوم","插画与漫画社区，支持个性化推荐、排行、搜索和多页原图阅读":"مجتمع للرسوم والمانغا مع توصيات شخصية وترتيب وبحث وقراءة الصور الأصلية متعددة الصفحات","标签完全匹配":"مطابقة تامة للوسم","标签部分匹配":"مطابقة جزئية للوسم","标题与简介":"العنوان والوصف","每日":"يومي","站点默认":"الإعداد الافتراضي للموقع","粘贴 Pixiv 的 PHPSESSID 值":"الصق قيمة PHPSESSID من Pixiv","请登录 Pixiv；Cookie 可能已过期，R-18 内容还需在站点开启显示权限":"سجّل الدخول إلى Pixiv. قد تكون صلاحية Cookie انتهت؛ يجب أيضاً تفعيل عرض R-18 في الموقع","输入关键词或标签，可筛选漫画、插画与 R-18 内容":"أدخل كلمات أو وسوماً؛ صفِّ النتائج حسب المانغا والرسوم ومحتوى R-18","默认作品类型":"نوع العمل الافتراضي","登录可获得个性化推荐、点赞与收藏；R-18 内容需开启显示权限。Cookie 仅保存在本机。":"سجّل الدخول للتوصيات الشخصية والإعجابات والمفضلة. فعّل عرض R-18 في إعدادات الحساب. تُحفظ ملفات Cookie على الجهاز فقط.","作者其他作品":"أعمال أخرى للمبدع","原站不支持取消点赞":"لا يدعم الموقع إلغاء الإعجاب"},
     },
-    key: 'pixiv', name: 'Pixiv', version: '0.0.15', minAppVersion: '0.9.2', type: 'comic', category: 'other',
+    key: 'pixiv', name: 'Pixiv', version: '0.0.17', minAppVersion: '0.9.2', type: 'comic', category: 'other',
     color: '#0096FA', icon: 'https://www.pixiv.net/favicon.ico',
     description: '插画与漫画社区，支持个性化推荐、排行、搜索和多页原图阅读',
     homepage: HOME, domains: ['pixiv.net'], language: 'multi',
@@ -89,12 +89,20 @@
     ] }],
     account: {
       type: 'cookies', title: 'Pixiv 账号', required: false,
+      browserHint: '请点下方「使用邮箱登录」，用 Pixiv 绑定邮箱接收验证码。此窗口不支持 Google 登录。',
       hint: '登录可获得个性化推荐、点赞与收藏；R-18 内容需开启显示权限。Cookie 仅保存在本机。',
       loginUrl: 'https://accounts.pixiv.net/login?return_to=https%3A%2F%2Fwww.pixiv.net%2F',
       loginDomains: ['accounts.google.com', 'appleid.apple.com', 'account.apple.com', 'facebook.com', 'api.weibo.com', 'passport.weibo.com', 'passport.weibo.cn', 'login.sina.com.cn', 'x.com'],
 
       cookieUrl: HOME + '/', requiredCookies: ['PHPSESSID'],
       fields: [{ key: 'PHPSESSID', label: 'PHPSESSID', secret: true, hint: '粘贴 Pixiv 的 PHPSESSID 值' }],
+      // The Windows browser profile owns the session. Only the selected transport is stored.
+      async browserLogin() {
+        const extra = await this.request('/ajax/user/extra', {lang: 'zh'}, {auth: true, browser: true});
+        if (!Number.isFinite(extra?.following)) throw Park.error('LOGIN_REQUIRED', LOGIN);
+        this.store.set('browserAccount', true);
+        await this.store.flush();
+      },
       async login(values) {
         const session = String(values.PHPSESSID || '').trim();
         if (!session) throw Park.error('LOGIN_REQUIRED', LOGIN);
@@ -107,6 +115,7 @@
         const user = await this.request('/ajax/user/' + userId, { full: 0, lang: 'zh' }, { headers });
         if (!user || String(user.userId) !== userId) throw Park.error('LOGIN_REQUIRED', LOGIN);
         await this.cookies.set(HOME + '/', { PHPSESSID: session });
+        this.store.set('browserAccount', false);
         this.store.set('account', { id: userId, name: String(user.name || 'Pixiv') });
         await this.store.flush();
         return { name: String(user.name || 'Pixiv') };
@@ -114,9 +123,19 @@
       async logout() {
         await this.cookies.clear(HOME + '/');
         this.store.set('account', null);
+        this.store.set('browserAccount', false);
         await this.store.flush();
       },
       async status() {
+        if (this.store.get('browserAccount')) {
+          try {
+            await this.requireLogin();
+            return {loggedIn: true, configured: true, name: 'Pixiv'};
+          } catch (e) {
+            if (e.code !== 'LOGIN_REQUIRED') throw e;
+            return {loggedIn: false, configured: true, name: ''};
+          }
+        }
         const cookies = await this.cookies.get(HOME + '/');
         if (!/^\d+_[A-Za-z0-9_-]+$/.test(cookies.PHPSESSID || '')) return { loggedIn: false, configured: false, name: '' };
         const account = this.store.get('account') || {};
@@ -155,8 +174,10 @@
       return choice(!selected || selected === '@setting' ? this.config.content : selected, ['manga', 'illust'], 'manga');
     },
     async requireLogin() {
-      const cookies = await this.cookies.get(HOME + '/');
-      if (!/^\d+_[A-Za-z0-9_-]+$/.test(cookies.PHPSESSID || '')) throw Park.error('LOGIN_REQUIRED', LOGIN);
+      if (!this.store.get('browserAccount')) {
+        const cookies = await this.cookies.get(HOME + '/');
+        if (!/^\d+_[A-Za-z0-9_-]+$/.test(cookies.PHPSESSID || '')) throw Park.error('LOGIN_REQUIRED', LOGIN);
+      }
       const extra = await this.request('/ajax/user/extra', { lang: 'zh' }, { auth: true });
       if (!extra || typeof extra.following !== 'number' || !Number.isFinite(extra.following)) throw Park.error('LOGIN_REQUIRED', LOGIN);
     },
@@ -171,8 +192,11 @@
       return data.candidates.filter(c => typeof c.tag_name === 'string').slice(0, 10)
         .map(c => ({ keyword: c.tag_name, label: c.tag_name, subtitle: c.tag_translation || '' }));
     },
-    async request(path, params = {}, { auth = false, headers = {} } = {}) {
-      const response = await this.http.get(HOME + path, { params, headers });
+    async request(path, params = {}, { auth = false, headers = {}, browser = false } = {}) {
+      const useBrowser = !headers.Cookie && (browser || this.store.get('browserAccount'));
+      const response = await this.http.get(HOME + path, useBrowser
+        ? { params, mode: 'browser', headers: {'User-Agent': 'Mozilla/5.0'} }
+        : { params, headers });
       if (response.status === 401 || (auth && [400, 403].includes(response.status))) throw Park.error('LOGIN_REQUIRED', LOGIN);
       if (response.status === 404) throw Park.error('NOT_FOUND', '内容不存在或已被删除');
       if (!response.ok) throw Park.error('HTTP', 'Pixiv 请求失败，请检查网络后重试', { status: response.status });

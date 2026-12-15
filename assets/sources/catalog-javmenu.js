@@ -1,5 +1,5 @@
 Park.register({
-  key: 'catalog-javmenu', name: 'JavMenu', version: '0.0.5', minAppVersion: '0.10.8',
+  key: 'catalog-javmenu', name: 'JavMenu', version: '0.0.6', minAppVersion: '0.10.8',
   type: 'video', category: 'jav', metadataOnly: true,
   description: '排行榜与作品资料', homepage: 'https://javmenu.com/',
   domains: ['javmenu.com'], network: { vpnHint: true },
@@ -23,13 +23,15 @@ Park.register({
       values.set('', {value: '', label: '全部'});
       for (const el of doc.querySelectorAll('[onclick]')) {
         const match = el.getAttribute('onclick').match(/^addFilterParam\('c'\s*,\s*(\d+)\)$/);
-        if (match) values.set(match[1], {value: match[1], label: Park.html.text(el)});
+        const label = Park.html.text(el);
+        if (match && label) values.set(match[1], {value: match[1], label});
       }
     } else {
       if (!['sort', 'order'].includes(req.filter)) throw Park.error('CONFIG', '筛选参数无效');
       for (const el of doc.querySelectorAll('[onclick]')) {
         const match = el.getAttribute('onclick').match(/^addParam\('(sort|order)'\s*,\s*'([a-z]+)'\)$/);
-        if (match?.[1] === req.filter) values.set(match[2], {value: match[2], label: Park.html.text(el)});
+        const label = Park.html.text(el);
+        if (match?.[1] === req.filter && label) values.set(match[2], {value: match[2], label});
       }
     }
     if (values.size < 2) throw Park.error('PARSE', '动态筛选选项无效');

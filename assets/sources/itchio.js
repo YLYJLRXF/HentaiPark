@@ -62,25 +62,19 @@
     return {items: rows, page, hasNext: next};
   }
   Park.register({
-    key: 'itchio', name: 'itch.io', version: '0.0.4', minAppVersion: '0.13.2',
+    key: 'itchio', name: 'itch.io', version: '0.0.6', minAppVersion: '0.13.2',
     type: 'game', category: 'onlineGame', color: '#FA5C5C',
     description: '独立网页游戏，支持语言和标签浏览', homepage: BASE, language: 'multi',
-    domains: ['itch.io'], network: {mode: 'auto', vpnHint: true, confirmation: {
+    domains: ['itch.io', 'html.itch.zone', 'html-classic.itch.zone'], network: {mode: 'auto', vpnHint: true, confirmation: {
       selector: '.content_warning_widget form[action="/content-warning"]',
       readySelector: '.browse_games_page, .facet_explorer_page_page, .view_game_page',
       requiredCookies: ['itchio'],
-      auto: {
-        clickSelector: '.content_warning_widget form[action="/content-warning"] button',
-        checkSelector: '.content_warning_widget form[action="/content-warning"] input[name="remember"]',
-        birthDate: {
-          yearSelector: 'select[name="birth_year"]',
-          monthSelector: 'select[name="birth_month"]',
-          daySelector: 'select[name="birth_day"]',
-        },
-      },
     }},
     linkPatterns: ['https?://([a-z0-9-]+\\.itch\\.io/[a-z0-9-]+)'],
-    defaultFeed: 'popular', feeds: [{key: 'popular', label: '热门', options}],
+    defaultFeed: 'html5', feeds: [
+      {key: 'html5', label: 'HTML5', options: [options[0], {key: 'sort', label: '排序', default: '', values: [{value: '', label: '默认'}, {value: 'new-and-popular', label: '近期热门'}, {value: 'top-rated', label: '评分'}, {value: 'newest', label: '最新'}]}]},
+      {key: 'popular', label: 'NSFW', options},
+    ],
     searchFilters: [
       {key: 'author', label: '作者', type: 'text', default: ''},
       {key: 'genre', label: '类型', default: '', values: [
@@ -99,15 +93,11 @@
       ar: {'独立网页游戏，支持语言和标签浏览': 'ألعاب متصفح مستقلة مع تصفح حسب اللغة والوسوم', '原站搜索可能包含非成人网页作品': 'قد يتضمن بحث الموقع أعمال متصفح غير مخصصة للبالغين'},
     },
     async document(url) {
-      let response = this.http.ensureOk(await this.http.get(url));
-      let doc = Park.html.parse(response.body);
+      // Public listings use the normal transport. Gated pages share the verification session.
+      const publicList = /^\/games\/html5(?:\/lang-(?:zh|en))?$/.test(new URL(url).pathname);
+      const response = this.http.ensureOk(await this.http.get(url, publicList ? {} : {mode: 'browser'}));
+      const doc = Park.html.parse(response.body);
       const gate = '.content_warning_widget form[action="/content-warning"]';
-      if (doc.querySelector(gate)) {
-        // Native HTTP can receive an age gate with status 200; the shared browser
-        // framework handles it only after the app's local adult confirmation.
-        response = this.http.ensureOk(await this.http.get(url, {mode: 'browser'}));
-        doc = Park.html.parse(response.body);
-      }
       if (doc.querySelector(gate)) {
         throw Park.error('CONFIRM_REQUIRED', '请在站点页面完成年龄确认后重试', {url});
       }
@@ -115,8 +105,10 @@
     },
     async feed(key, {page = 1, options: selected = {}} = {}) {
       page = pageOf(page);
-      if (key !== 'popular' || !['', 'zh', 'en'].includes(selected.language || '') || !['', 'adult', 'hentai', 'eroge'].includes(selected.tag || '')) throw Park.error('CONFIG', '访问受限');
-      let path = '/games/html5' + (selected.language ? '/lang-' + selected.language : '') + '/nsfw';
+      if (!['html5', 'popular'].includes(key) || (key === 'html5' && selected.tag) || !['', 'zh', 'en'].includes(selected.language || '') || !['', 'adult', 'hentai', 'eroge'].includes(selected.tag || '')) throw Park.error('CONFIG', '访问受限');
+      const sort = key === 'html5' ? selected.sort || '' : '';
+      if (!['', 'new-and-popular', 'top-rated', 'newest'].includes(sort)) throw Park.error('CONFIG', '访问受限');
+      let path = '/games/' + (sort ? sort + '/' : '') + 'html5' + (selected.language ? '/lang-' + selected.language : '') + (key === 'popular' ? '/nsfw' : '');
       if (selected.tag) path += '/tag-' + selected.tag;
       const url = new URL(path, BASE);
       if (page > 1) url.searchParams.set('page', page);

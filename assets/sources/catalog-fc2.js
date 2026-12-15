@@ -8,7 +8,7 @@ Park.register({
     ru: {"上月": "Прошлый месяц", "官方卖家榜": "Официальный рейтинг продавцов"},
     ar: {"上月": "الشهر الماضي", "官方卖家榜": "ترتيب البائعين الرسمي"},
   },
-  key: 'catalog-fc2', name: 'FC2', version: '0.0.12', minAppVersion: '0.11.0',
+  key: 'catalog-fc2', name: 'FC2', version: '0.0.13', minAppVersion: '0.11.0',
   type: 'video', category: 'jav', metadataOnly: true,
   description: '排行榜与作品资料', homepage: 'https://adult.contents.fc2.com/',
   domains: ['fc2.com'],
@@ -32,7 +32,7 @@ Park.register({
     async logout() { await this.cookies.clear(this.homepage); },
     async status() {
       const doc=Park.html.parse(await this.http.text(this.homepage+'ranking/article/weekly'));
-      if (doc.querySelector('a[data-tag="login"]')) return {loggedIn:false};
+      if (doc.querySelector('a[data-tag="login"], a[href="/lk/services/id/login"], a[href^="/lk/services/id/login?"]')) return {loggedIn:false};
       const logout=doc.querySelector('a[href*="/logout"], a[data-tag="logout"]');
       if (!logout) throw Park.error('PARSE','账号状态无效');
       return {loggedIn:true,name:''};
@@ -43,15 +43,6 @@ Park.register({
     {value:'realtime',label:'实时'},{value:'daily',label:'日榜'},{value:'weekly',label:'周榜'},
     {value:'monthly',label:'月榜'},{value:'yearly',label:'年榜'},
   ]}]}],
-  searchFilters: [{key:'type',label:'类型',default:'',dynamic:true}],
-  async filterOptions(req) {
-    if (req.filter!=='type') throw Park.error('CONFIG','筛选参数无效');
-    const doc=Park.html.parse(await this.http.text(this.homepage+'ranking/article/weekly'));
-    const values=[...doc.querySelectorAll('form[action="/search/"] select[name="type"] option[value]')]
-      .map(e=>({value:e.getAttribute('value'),label:Park.html.text(e)}));
-    if (!values.length) throw Park.error('PARSE','动态筛选选项无效');
-    return values;
-  },
   async feed(_,req) {
     const page=await this.ranking('sales',req);
     return {...page,items:page.items.map(item=>({...item,workCode:item.keyword}))};
@@ -67,7 +58,6 @@ Park.register({
   async search(req) {
     const page=Math.max(1,Number(req.page)||1),url=new URL('search/',this.homepage);
     url.searchParams.set('q',String(req.keyword||'').trim());url.searchParams.set('page',page);
-    if (req.filters?.type) url.searchParams.set('type',req.filters.type);
     const response=await this.contentPage(url.href),doc=Park.html.parse(response.body),seen=new Set();
     const items=[...doc.querySelectorAll('a[href*="/article/"],a[href*="/article_search.php?id="]')].map(a=>{
       const link=Park.url.parse(a.getAttribute('href'),this.homepage,this.domains);
@@ -177,6 +167,8 @@ Park.register({
       ? `${this.homepage}ranking/writer/${req.options?.period === 'yearly' ? 'yearly' : ''}?page=${page}`
       : `${this.homepage}ranking/article/${req.options?.period || 'weekly'}?page=${page}`;
     const doc = Park.html.parse(await this.http.text(url));
+    if (doc.querySelector('[data-modal="agecheck"][aria-hidden="false"]'))
+      throw Park.error('CONFIRM_REQUIRED', '站点验证暂未完成', {url});
     const rows = [...doc.querySelectorAll(board === 'sellers'
       ? '.c-ranksell-110, .c-rankbox-100 > .c-ranklist-110'
       : '.c-rankbox-100 > .c-ranklist-110')];

@@ -210,7 +210,7 @@
     i18n: __I18N__,
     key: SITE.key, name: SITE.name, version: '__VERSION__', minAppVersion: '0.9.2', type: 'comic', category: 'gallery',
     color: SITE.color, description: SITE.description, homepage: SITE.home, domains: [SITE.domain], language: SITE.language,
-    network: {mode: 'native', vpnHint: true}, imageHeaders: {Referer: SITE.home + '/'},
+    network: {mode: '__NETWORK__', vpnHint: true}, imageHeaders: {Referer: SITE.home + '/'},
     linkPatterns: [SITE.domain.replace(/\./g, '\\.') + '/([^/?#]+)(?:/|[?#]|$)'], idPattern: '^[1-9]\\d{0,14}$',
     defaultFeed: SITE.key === 'pixibb' ? 'recommend' : 'popular',
     feeds: [
