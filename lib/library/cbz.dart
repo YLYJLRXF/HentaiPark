@@ -12,6 +12,7 @@ import '../core/async_tasks.dart';
 import '../core/localization.dart';
 import '../core/models.dart';
 import '../core/storage.dart';
+import '../images/image_format.dart';
 import '../images/park_image.dart';
 import 'downloads.dart';
 import 'export_files.dart';
@@ -105,35 +106,6 @@ int naturalCompare(String a, String b) {
   return pa.length.compareTo(pb.length);
 }
 
-const _imageExtensions = {
-  '.jpg',
-  '.jpeg',
-  '.png',
-  '.webp',
-  '.gif',
-  '.avif',
-  '.bmp',
-};
-
-/// File extension from the image's magic bytes (downloads are stored as `.img`).
-String imageExtension(Uint8List b) {
-  if (b.length > 3 && b[0] == 0xFF && b[1] == 0xD8) return '.jpg';
-  if (b.length > 3 && b[0] == 0x89 && b[1] == 0x50) return '.png';
-  if (b.length > 3 && b[0] == 0x47 && b[1] == 0x49) return '.gif';
-  if (b.length > 12 && b[0] == 0x52 && b[1] == 0x49 && b[8] == 0x57) {
-    return '.webp';
-  }
-  if (b.length > 12 &&
-      b[4] == 0x66 &&
-      b[5] == 0x74 &&
-      b[6] == 0x79 &&
-      b[7] == 0x70) {
-    return '.avif';
-  }
-  if (b.length > 2 && b[0] == 0x42 && b[1] == 0x4D) return '.bmp';
-  return '.jpg';
-}
-
 class Cbz {
   static final _imports = SerialExecutor();
 
@@ -199,7 +171,7 @@ class Cbz {
           } else {
             final input = await file.open();
             try {
-              extension = imageExtension(await input.read(16));
+              extension = imageExtension(await input.read(64));
             } finally {
               await input.close();
             }
@@ -277,9 +249,7 @@ class Cbz {
             .where(
               (f) =>
                   f.isFile &&
-                  _imageExtensions.contains(
-                    p.extension(f.name).toLowerCase(),
-                  ) &&
+                  pageExtensions.contains(p.extension(f.name).toLowerCase()) &&
                   !p.basename(f.name).startsWith('.'),
             )
             .toList()
@@ -310,9 +280,9 @@ class Cbz {
       await chapterDir.create(recursive: true);
       final manifest = <Map<String, dynamic>>[];
       for (var i = 0; i < images.length; i++) {
-        final name = '${(i + 1).toString().padLeft(4, '0')}.img';
-        await File(p.join(chapterDir.path, name))
-            .writeAsBytes(images[i].content);
+        final bytes = images[i].content;
+        final name = '${pageStem(i)}${imageExtension(bytes)}';
+        await File(p.join(chapterDir.path, name)).writeAsBytes(bytes);
         manifest.add({'index': i, 'file': name});
       }
       final title = info.title.isNotEmpty
@@ -323,8 +293,9 @@ class Cbz {
       final item = WorkItem({
         'id': id,
         'title': title,
-        'cover': File(p.join(dir.path, safeFileName('_'), '0001.img')).uri
-            .toString(),
+        'cover': File(
+          p.join(dir.path, safeFileName('_'), manifest.first['file'] as String),
+        ).uri.toString(),
         'pages': images.length,
         'tags': info.tags,
         if (info.writer.isNotEmpty)

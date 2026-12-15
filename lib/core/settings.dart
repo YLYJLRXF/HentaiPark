@@ -192,6 +192,7 @@ enum SettingsDomain {
 /// of its key and domain; prefer [AppSettings.domain] or [AppSettings.watch] over listening
 /// to the whole object.
 class AppSettings extends ChangeNotifier {
+  static const localEdition = bool.fromEnvironment('PARK_LOCAL_R3');
   AppSettings._();
   static final AppSettings instance = AppSettings._();
 
@@ -706,11 +707,11 @@ class AppSettings extends ChangeNotifier {
   set logMode(LogMode v) => _set('logMode', v.name);
 
   /// Check official plugins at launch; installing requires user confirmation.
-  bool get autoSourceUpdates => _get('autoSourceUpdates', true);
+  bool get autoSourceUpdates => _get('autoSourceUpdates', !localEdition);
   set autoSourceUpdates(bool v) => _set('autoSourceUpdates', v);
 
   /// Check the installed application's version at launch without downloading it.
-  bool get autoAppUpdates => _get('autoAppUpdates', true);
+  bool get autoAppUpdates => !localEdition && _get('autoAppUpdates', true);
   set autoAppUpdates(bool v) => _set('autoAppUpdates', v);
 
   String get ignoredAppUpdate => _get('ignoredAppUpdate', '');

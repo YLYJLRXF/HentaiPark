@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../core/content_scope.dart';
@@ -114,6 +116,7 @@ class _AggregateSearchPageState extends State<AggregateSearchPage> {
   MultiKeyword? _multi;
   final _translation = KeywordTranslationRequest();
   final _results = AggregateSearchController();
+  StreamSubscription<String>? _authentication;
   List<InstalledSource> _submittedSources = [];
   bool _awaitingSources = false;
   bool _showBlocked = false, _hidePreviews = false;
@@ -125,6 +128,9 @@ class _AggregateSearchPageState extends State<AggregateSearchPage> {
     _domain = _range.category ?? SourceCategory.doujin;
     _translation.addListener(_changed);
     _sources.addListener(_sourcesChanged);
+    _authentication = _sources.authenticationChanges.listen(
+      _results.accountChanged,
+    );
     _text.addListener(_textChanged);
     _focus.addListener(() {
       if (!_focus.hasFocus) _suggestions.clear();
@@ -173,6 +179,7 @@ class _AggregateSearchPageState extends State<AggregateSearchPage> {
     _suggestions.dispose();
     _translation.dispose();
     _sources.removeListener(_sourcesChanged);
+    _authentication?.cancel();
     _results.dispose();
     _text.dispose();
     _focus.dispose();
@@ -224,6 +231,7 @@ class _AggregateSearchPageState extends State<AggregateSearchPage> {
 
   void _dispatch() {
     _results.reset();
+    _submittedSources = [];
     _multiSearches.clear();
     _awaitingSources = !_sources.loaded;
     if (_awaitingSources) return;
@@ -270,6 +278,14 @@ class _AggregateSearchPageState extends State<AggregateSearchPage> {
         cancelToken: token,
       );
     });
+  }
+
+  VoidCallback _retryFor(String source) {
+    final result = _results.results[source];
+    return () {
+      // A login may already have refreshed this row while the dialog was open.
+      if (identical(result, _results.results[source])) _results.retry(source);
+    };
   }
 
   Future<void> _submitMulti() async {
@@ -574,7 +590,7 @@ class _AggregateSearchPageState extends State<AggregateSearchPage> {
                                   multi: _multi,
                                   manifest: s.manifest!,
                                   result: _results.results[s.key]!,
-                                  onRetry: () => _results.retry(s.key),
+                                  onRetry: _retryFor(s.key),
                                   loadMore: _multi != null
                                       ? null
                                       : (page, cursor) => _sources.search(

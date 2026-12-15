@@ -17,6 +17,7 @@ import '../short_video/short_video_page.dart';
 import '../subscriptions/subscription_source_page.dart';
 import '../theme.dart';
 import '../voice/voice_work_filters.dart';
+import '../widgets/batch_images.dart';
 import '../widgets/common.dart';
 import '../widgets/content_translation.dart';
 import '../widgets/filter_controller.dart';
@@ -50,6 +51,26 @@ class _SourcePageState extends State<SourcePage> {
   bool _showBlocked = false;
 
   final _feedKeys = <String, GlobalKey<_FeedTabState>>{};
+  String? _pendingCategory;
+
+  bool _opensPicker(FeedDef feed) =>
+      feed.options.isNotEmpty &&
+      (const {
+            'category',
+            'categories',
+            'ranking',
+            'tags',
+            'playlists',
+          }.contains(feed.key) ||
+          feed.options.first.key == 'period');
+
+  void _openPendingCategory(FeedDef feed) {
+    if (!mounted || _pendingCategory != feed.key) return;
+    final tab = _feedKeys[feed.key]?.currentState;
+    if (tab == null) return; // TabBarView creates distant pages lazily.
+    _pendingCategory = null;
+    unawaited(tab._openFilters());
+  }
 
   Widget _displayControls(BuildContext context, SourceManifest manifest) => Row(
     mainAxisSize: MainAxisSize.min,
@@ -179,13 +200,24 @@ class _SourcePageState extends State<SourcePage> {
     final feedTabs = m.feeds.isNotEmpty || joinedTabs.isNotEmpty
         ? TabBar(
             isScrollable: true,
+            onTap: (index) {
+              _pendingCategory = null;
+              if (index >= m.feeds.length) return;
+              final feed = m.feeds[index];
+              if (_opensPicker(feed)) {
+                _pendingCategory = feed.key;
+                _openPendingCategory(feed);
+              }
+            },
             tabs: [
               for (final f in m.feeds)
                 Tab(
                   height:
                       (MediaQuery.textScalerOf(context).scale(16) * 1.5 + Gap.l)
                           .clamp(48.0, double.infinity),
-                  child: SelectionContainer.disabled(child: Text(f.label)),
+                  child: SelectionContainer.disabled(
+                    child: Text(_opensPicker(f) ? '${f.label} ▾' : f.label),
+                  ),
                 ),
               for (final joined in joinedTabs)
                 Tab(
@@ -260,6 +292,17 @@ class _SourcePageState extends State<SourcePage> {
                         PopupMenuButton<String>(
                           tooltip: tr('更多'),
                           itemBuilder: (context) => [
+                            if (m.feeds.isNotEmpty &&
+                                defaultTargetPlatform == TargetPlatform.android)
+                              PopupMenuItem(
+                                value: 'batch',
+                                child: Text(tr('批量复制')),
+                              ),
+                            if (m.feeds.isNotEmpty)
+                              PopupMenuItem(
+                                value: 'size',
+                                child: Text(tr('缩略图大小')),
+                              ),
                             if (m.can('subscription'))
                               PopupMenuItem(
                                 value: 'subscription',
@@ -285,6 +328,26 @@ class _SourcePageState extends State<SourcePage> {
                             ),
                           ],
                           onSelected: (action) async {
+                            if (action == 'size') {
+                              await chooseThumbnailSize(context);
+                              if (mounted) setState(() {});
+                              return;
+                            }
+                            if (action == 'batch') {
+                              final index = DefaultTabController.of(context)
+                                  .index;
+                              if (index < m.feeds.length) {
+                                final state =
+                                    _feedKeys[m.feeds[index].key]?.currentState;
+                                if (state != null) {
+                                  await copyCovers(
+                                    context,
+                                    state._controller.items,
+                                  );
+                                }
+                              }
+                              return;
+                            }
                             if (action == 'subscription') {
                               await Nav.push(
                                 context,
@@ -358,6 +421,7 @@ class _SourcePageState extends State<SourcePage> {
                               listMode: _listMode,
                               hidePreviews: _hidePreviews,
                               showBlocked: _showBlocked,
+                              onReady: () => _openPendingCategory(f),
                               onFiltersChanged: () => setState(() {}),
                             ),
                           for (final joined in joinedTabs)
@@ -387,8 +451,10 @@ class FeedTab extends StatefulWidget {
     this.hidePreviews = false,
     this.showBlocked = false,
     this.sourceManager,
+    this.onReady,
     this.onFiltersChanged,
   });
+  final VoidCallback? onReady;
   final VoidCallback? onFiltersChanged;
   final SourceManager? sourceManager;
   final SourceManifest source;
@@ -442,6 +508,9 @@ class _FeedTabState extends State<FeedTab> with AutomaticKeepAliveClientMixin {
     _configuration = jsonEncode(sources.settingsOf(widget.source.key));
     sources.addListener(_configurationChanged);
     _initialization = _initializeFilters();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) widget.onReady?.call();
+    });
     _authentication = (widget.sourceManager ?? SourceManager.instance)
         .authenticationChanges
         .listen((key) {
@@ -517,9 +586,27 @@ class _FeedTabState extends State<FeedTab> with AutomaticKeepAliveClientMixin {
         }).length;
   }
 
+  bool _openingFilters = false;
+
   Future<void> _openFilters() async {
+    if (_openingFilters) return;
+    _openingFilters = true;
+    try {
+      await _showFilters();
+    } finally {
+      _openingFilters = false;
+    }
+  }
+
+  Future<void> _showFilters() async {
     await _initialization;
-    if (!mounted) return;
+    if (!mounted || ModalRoute.of(context)?.isCurrent == false) return;
+    final index = DefaultTabController.maybeOf(context)?.index;
+    if (index != null &&
+        (index >= widget.source.feeds.length ||
+            widget.source.feeds[index].key != widget.feed.key)) {
+      return;
+    }
     final result = await showAdaptiveSheet<FilterSheetResult>(
       context: context,
       isScrollControlled: true,
@@ -534,6 +621,11 @@ class _FeedTabState extends State<FeedTab> with AutomaticKeepAliveClientMixin {
       ),
     );
     if (!mounted || result == null) return;
+    if (_controller.dateRange == result.dateRange &&
+        jsonEncode(result.filters) == jsonEncode(_options) &&
+        jsonEncode(result.common) == jsonEncode(_common)) {
+      return;
+    }
     setState(() {
       _controller.dateRange = result.dateRange;
       _options = result.filters;
@@ -601,6 +693,17 @@ class _FeedTabState extends State<FeedTab> with AutomaticKeepAliveClientMixin {
     _initialFilters.dispose();
     _controller.dispose();
     super.dispose();
+  }
+
+  int? _alternateIndex() {
+    final feeds = widget.source.feeds;
+    for (final key in const ['latest', 'rank', 'ranking']) {
+      final index = feeds.indexWhere(
+        (f) => f.key == key && f.key != widget.feed.key,
+      );
+      if (index >= 0) return index;
+    }
+    return null;
   }
 
   @override
@@ -787,6 +890,34 @@ class _FeedTabState extends State<FeedTab> with AutomaticKeepAliveClientMixin {
                     kind: widget.source.kind,
                     listMode: widget.listMode,
                   ),
+                  if (_alternateIndex() case final int index)
+                    ListenableBuilder(
+                      listenable: _controller,
+                      builder: (context, _) {
+                        final tabs = DefaultTabController.maybeOf(context);
+                        if (tabs == null ||
+                            index >= tabs.length ||
+                            _controller.loading ||
+                            _controller.error != null ||
+                            _controller.hasNext ||
+                            _controller.page != 1 ||
+                            _controller.items.isEmpty) {
+                          return const SliverToBoxAdapter();
+                        }
+                        return SliverToBoxAdapter(
+                          child: Center(
+                            child: OutlinedButton(
+                              onPressed: () => tabs.animateTo(index),
+                              child: Text(
+                                tr('切换到 {feed}', {
+                                  'feed': widget.source.feeds[index].label,
+                                }),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
                 ],
               ),
             );

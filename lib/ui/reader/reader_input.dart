@@ -105,47 +105,46 @@ mixin _ReaderInput on _ReaderBase, _ReaderNavigation {
     return _page;
   }
 
-  static String _imageExtension(Uint8List bytes) {
-    if (bytes.length >= 8 &&
-        bytes[0] == 0x89 &&
-        bytes[1] == 0x50 &&
-        bytes[2] == 0x4E &&
-        bytes[3] == 0x47) {
-      return 'png';
-    }
-    if (bytes.length >= 3 &&
-        bytes[0] == 0xFF &&
-        bytes[1] == 0xD8 &&
-        bytes[2] == 0xFF) {
-      return 'jpg';
-    }
-    if (bytes.length >= 12 &&
-        bytes[0] == 0x52 &&
-        bytes[1] == 0x49 &&
-        bytes[2] == 0x46 &&
-        bytes[3] == 0x46 &&
-        bytes[8] == 0x57 &&
-        bytes[9] == 0x45 &&
-        bytes[10] == 0x42 &&
-        bytes[11] == 0x50) {
-      return 'webp';
-    }
-    if (bytes.length >= 6 &&
-        bytes[0] == 0x47 &&
-        bytes[1] == 0x49 &&
-        bytes[2] == 0x46 &&
-        bytes[3] == 0x38) {
-      return 'gif';
-    }
-    return 'png';
-  }
-
   Future<void> _pageMenu(int index) async {
-    final action = await showPageActions(context, index);
+    final pages = _pages;
+    final action = await showPageActions(
+      context,
+      index,
+      batch: (pages?.length ?? 0) > 1,
+    );
     if (action == null || !mounted) return;
+    if (action == PageAction.batch && pages != null) {
+      await chooseImages(
+        context,
+        pages.length,
+        initial: index,
+        read: (i, _) async {
+          if (!identical(_pages, pages)) throw StateError('Chapter changed');
+          return _provider(i).displayBytes();
+        },
+      );
+      return;
+    }
     try {
       final bytes = await _provider(index).displayBytes();
-      final ext = _imageExtension(bytes);
+      final ext = imageExtension(bytes).substring(1);
+      if (action == PageAction.copy) {
+        final dir = await Directory(p.join(AppPaths.cache.path, 'clipboard'))
+            .create(recursive: true);
+        final file = File(
+          p.join(dir.path, '${DateTime.now().microsecondsSinceEpoch}.$ext'),
+        );
+        await file.writeAsBytes(bytes, flush: true);
+        try {
+          await const MethodChannel('hentai_park/platform')
+              .invokeMethod<void>('copyImage', p.basename(file.path));
+        } catch (_) {
+          await file.delete();
+          rethrow;
+        }
+        if (mounted) context.toast(tr('已复制'));
+        return;
+      }
       final name = 'hentaipark_${safeFileName(widget.work.id)}_${index + 1}';
       if (action == PageAction.save) {
         if (!PlatformCapabilities.photoLibrary) {
@@ -169,7 +168,11 @@ mixin _ReaderInput on _ReaderBase, _ReaderNavigation {
         await shareContent(context, files: [XFile(file.path)]);
       }
     } catch (_) {
-      if (mounted) context.toast(tr('保存失败，请重试'));
+      if (mounted) {
+        context.toast(
+          action == PageAction.copy ? tr('复制失败，请重试') : tr('保存失败，请重试'),
+        );
+      }
     }
   }
 }

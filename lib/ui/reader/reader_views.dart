@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 
 import '../../core/localization.dart';
@@ -60,45 +62,55 @@ class ReaderFilters extends StatelessWidget {
   }
 }
 
-enum PageAction { share, save }
+enum PageAction { share, save, copy, batch }
 
 /// What to do with one page (long press).
-Future<PageAction?> showPageActions(BuildContext context, int index) =>
-    showAdaptiveSheet<PageAction>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                Gap.page,
-                Gap.m,
-                Gap.page,
-                Gap.xs,
-              ),
-              child: Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: Text(
-                  tr('第 {value0} 页', {'value0': index + 1}),
-                  style: Theme.of(ctx).textTheme.titleMedium,
-                ),
-              ),
+Future<PageAction?> showPageActions(
+  BuildContext context,
+  int index, {
+  bool batch = false,
+}) => showAdaptiveSheet<PageAction>(
+  context: context,
+  builder: (ctx) => SafeArea(
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(Gap.page, Gap.m, Gap.page, Gap.xs),
+          child: Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: Text(
+              tr('第 {value0} 页', {'value0': index + 1}),
+              style: Theme.of(ctx).textTheme.titleMedium,
             ),
-            ListTile(
-              leading: const Icon(Icons.share_rounded),
-              title: SelectionContainer.disabled(child: Text(tr('分享图片'))),
-              onTap: () => Navigator.pop(ctx, PageAction.share),
-            ),
-            ListTile(
-              leading: const Icon(Icons.save_alt_rounded),
-              title: SelectionContainer.disabled(child: Text(tr('保存到相册'))),
-              onTap: () => Navigator.pop(ctx, PageAction.save),
-            ),
-          ],
+          ),
         ),
-      ),
-    );
+        if (Platform.isAndroid && batch)
+          ListTile(
+            leading: const Icon(Icons.library_add_check_outlined),
+            title: Text(tr('批量复制')),
+            onTap: () => Navigator.pop(ctx, PageAction.batch),
+          ),
+        if (Platform.isAndroid)
+          ListTile(
+            leading: const Icon(Icons.copy_rounded),
+            title: SelectionContainer.disabled(child: Text(tr('复制图片'))),
+            onTap: () => Navigator.pop(ctx, PageAction.copy),
+          ),
+        ListTile(
+          leading: const Icon(Icons.share_rounded),
+          title: SelectionContainer.disabled(child: Text(tr('分享图片'))),
+          onTap: () => Navigator.pop(ctx, PageAction.share),
+        ),
+        ListTile(
+          leading: const Icon(Icons.save_alt_rounded),
+          title: SelectionContainer.disabled(child: Text(tr('保存到相册'))),
+          onTap: () => Navigator.pop(ctx, PageAction.save),
+        ),
+      ],
+    ),
+  ),
+);
 
 /// Shows the left or right half of a wide page, scaled to fill the screen height.
 class HalfPage extends StatelessWidget {

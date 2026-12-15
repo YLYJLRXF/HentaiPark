@@ -10,6 +10,7 @@ import '../kit/kit.dart';
 import '../nav.dart';
 import '../subscriptions/subscriptions_page.dart';
 import '../theme.dart';
+import '../widgets/connection_row.dart';
 import '../widgets/content_translation.dart';
 import 'settings_rows.dart';
 
@@ -117,29 +118,32 @@ List<Widget> networkSettings(BuildContext context, AppSettings s) => [
   ),
   RowGroup(
     children: [
-      ListRow(
-        title: tr('HTTP 代理'),
-        subtitle: s.proxy.isEmpty ? tr('未设置（使用系统网络 / VPN）') : s.proxy,
-        trailing: const Icon(Icons.chevron_right_rounded),
-        onTap: () async {
-          final v = await askSettingText(
-            context,
-            tr('HTTP 代理'),
-            s.proxy,
-            hint: tr('填写代理主机:端口，留空表示不使用'),
-          );
-          if (v == null) return;
-          final trimmed = v.trim();
-          if (trimmed.isNotEmpty &&
-              PlatformBridge.parseHttpProxy(trimmed) == null) {
-            if (context.mounted) {
-              context.toast(tr('代理地址格式无效，请填写主机:端口'));
+      if (AppSettings.localEdition)
+        const ConnectionRow()
+      else
+        ListRow(
+          title: tr('HTTP 代理'),
+          subtitle: s.proxy.isEmpty ? tr('未设置（使用系统网络 / VPN）') : s.proxy,
+          trailing: const Icon(Icons.chevron_right_rounded),
+          onTap: () async {
+            final v = await askSettingText(
+              context,
+              tr('HTTP 代理'),
+              s.proxy,
+              hint: tr('填写代理主机:端口，留空表示不使用'),
+            );
+            if (v == null) return;
+            final trimmed = v.trim();
+            if (trimmed.isNotEmpty &&
+                PlatformBridge.parseHttpProxy(trimmed) == null) {
+              if (context.mounted) {
+                context.toast(tr('代理地址格式无效，请填写主机:端口'));
+              }
+              return;
             }
-            return;
-          }
-          s.proxy = trimmed;
-        },
-      ),
+            s.proxy = trimmed;
+          },
+        ),
     ],
   ),
   RowGroup(

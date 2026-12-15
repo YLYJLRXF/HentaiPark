@@ -15,8 +15,10 @@ import '../kit/adaptive_sheet.dart';
 import '../nav.dart';
 import '../short_video/post_video_feed.dart';
 import '../short_video/short_video_page.dart';
+import '../source/source_page.dart';
 import '../theme.dart';
 import '../voice/voice_work_filters.dart';
+import '../widgets/batch_images.dart';
 import '../widgets/common.dart';
 import '../widgets/common_filters.dart';
 import '../widgets/content_translation.dart';
@@ -118,6 +120,7 @@ class _SourceSearchPageState extends State<SourceSearchPage> {
     _load,
     source: widget.sourceKey,
   );
+  StreamSubscription<String>? _authentication;
   String _configuration = '';
   void _configurationChanged() {
     final next = jsonEncode(_sources.settingsOf(widget.sourceKey));
@@ -159,6 +162,14 @@ class _SourceSearchPageState extends State<SourceSearchPage> {
     super.initState();
     _configuration = jsonEncode(_sources.settingsOf(widget.sourceKey));
     _sources.addListener(_configurationChanged);
+    _authentication = _sources.authenticationChanges.listen((key) {
+      if (!mounted || key != widget.sourceKey) return;
+      // Discard the anonymous first page, keeping the submitted query and filters.
+      _initialPage = null;
+      _multiSearch = null;
+      _suggestions.clear();
+      if (_started) unawaited(_controller.refresh());
+    });
     _translation.addListener(_translationChanged);
     _text.addListener(_textChanged);
     _focus.addListener(() {
@@ -187,6 +198,7 @@ class _SourceSearchPageState extends State<SourceSearchPage> {
   void dispose() {
     _restoreController?.dispose();
     _restoreController = null;
+    _authentication?.cancel();
     _sources.removeListener(_configurationChanged);
     _suggestions.dispose();
     _controller.dispose();
@@ -356,6 +368,139 @@ class _SourceSearchPageState extends State<SourceSearchPage> {
         (_controller.dateRange == null ? 0 : 1);
   }
 
+  // Native search ordering is independent of the site's unfiltered charts.
+  Widget _resultTools() {
+    final sort = _m.searchFilters
+        .where(
+          (o) =>
+              o.key == 'sort' &&
+              o.type == 'select' &&
+              !o.dynamicValues &&
+              o.dependsOn.isEmpty &&
+              o.values.length > 1,
+        )
+        .firstOrNull;
+    final charts = [
+      if (!AppSettings.instance.searchOnlySources)
+        for (final (i, feed) in _m.feeds.indexed)
+          if (const {
+            'rank',
+            'ranking',
+            'rating',
+            'popular',
+            'views',
+            'hot',
+            'trending',
+            'toplist',
+          }.contains(feed.key))
+            i,
+    ];
+    if (sort == null &&
+        charts.isEmpty &&
+        defaultTargetPlatform != TargetPlatform.android) {
+      return const SizedBox.shrink();
+    }
+    final choices = sort?.values ?? const <Choice>[];
+    final selected = choices.indexWhere(
+      (v) => v.value == _submittedFilters['sort'],
+    );
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          if (defaultTargetPlatform == TargetPlatform.android) ...[
+            IconButton(
+              tooltip: tr('批量复制'),
+              icon: const Icon(Icons.library_add_check_outlined),
+              onPressed: () => copyCovers(context, _controller.items),
+            ),
+            IconButton(
+              tooltip: tr('缩略图大小'),
+              icon: const Icon(Icons.grid_view_rounded),
+              onPressed: () async {
+                await chooseThumbnailSize(context);
+                if (mounted) setState(() {});
+              },
+            ),
+          ],
+          if (sort != null)
+            PopupMenuButton<int>(
+              tooltip: tr('排序'),
+              initialValue: selected >= 0 ? selected : null,
+              itemBuilder: (_) => [
+                for (final (i, choice) in choices.indexed)
+                  PopupMenuItem(
+                    value: i,
+                    child: Row(
+                      children: [
+                        if (i == selected) ...[
+                          const Icon(Icons.check_rounded),
+                          const SizedBox(width: Gap.s),
+                        ],
+                        Flexible(child: Text(choice.label)),
+                      ],
+                    ),
+                  ),
+              ],
+              onSelected: (index) async {
+                if (index == selected || !mounted) return;
+                _filters = {..._filters, 'sort': choices[index].value};
+                await _search(keepMulti: true);
+              },
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  vertical: Gap.s,
+                  horizontal: Gap.s,
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.sort_rounded),
+                    const SizedBox(width: Gap.xs),
+                    Text(selected < 0 ? tr('排序') : choices[selected].label),
+                    const Icon(Icons.arrow_drop_down),
+                  ],
+                ),
+              ),
+            ),
+          if (charts.isNotEmpty)
+            PopupMenuButton<int>(
+              tooltip: tr('全站榜单'),
+              itemBuilder: (_) => [
+                for (final i in charts)
+                  PopupMenuItem(value: i, child: Text(_m.feeds[i].label)),
+              ],
+              onSelected: (i) {
+                if (!mounted) return;
+                FocusScope.of(context).unfocus();
+                Nav.push<void>(
+                  context,
+                  SourcePage(
+                    sourceKey: widget.sourceKey,
+                    initialFeed: i,
+                    sourceManager: _sources,
+                  ),
+                );
+              },
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  vertical: Gap.s,
+                  horizontal: Gap.s,
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.leaderboard_outlined),
+                    const SizedBox(width: Gap.xs),
+                    Text(tr('全站榜单')),
+                    const Icon(Icons.arrow_drop_down),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   Future<void> _openFilters() async {
     if (_restoring case final pending?) await pending;
     if (!mounted) return;
@@ -374,6 +519,13 @@ class _SourceSearchPageState extends State<SourceSearchPage> {
       ),
     );
     if (mounted && result != null && _text.text.trim() == keyword) {
+      if (_started &&
+          keyword == _submitted &&
+          _controller.dateRange == result.dateRange &&
+          jsonEncode(result.filters) == jsonEncode(_filters) &&
+          jsonEncode(result.common) == jsonEncode(_commonFilters)) {
+        return;
+      }
       setState(() {
         _controller.dateRange = result.dateRange;
         _filters = result.filters;
@@ -502,6 +654,14 @@ class _SourceSearchPageState extends State<SourceSearchPage> {
                         ),
                       ],
                     ),
+                    if (_started)
+                      ValueListenableBuilder<TextEditingValue>(
+                        valueListenable: _text,
+                        builder: (_, value, _) =>
+                            value.text.trim() == _submitted
+                            ? _resultTools()
+                            : const SizedBox.shrink(),
+                      ),
                     if (_started &&
                         _multi == null &&
                         (_m.supportsAlbumMode || _m.supportsShortVideoMode))
@@ -602,6 +762,7 @@ class _SourceSearchPageState extends State<SourceSearchPage> {
                           onRefresh: () =>
                               _controller.refresh(retainItems: true),
                           child: CustomScrollView(
+                            key: ValueKey(_searchGeneration),
                             physics: const AlwaysScrollableScrollPhysics(),
                             keyboardDismissBehavior:
                                 ScrollViewKeyboardDismissBehavior.onDrag,

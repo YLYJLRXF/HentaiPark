@@ -167,6 +167,23 @@ class PlatformBridge {
     });
   }
 
+  static Future<String> appNetworkMode() async {
+    try {
+      return await _channel.invokeMethod<String>('getAppNetworkMode') ??
+          'unknown';
+    } catch (_) {
+      return 'unknown';
+    }
+  }
+
+  static Future<String?> systemHttpProxy() async {
+    try {
+      return await _channel.invokeMethod<String>('getSystemHttpProxy');
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Parses an HTTP proxy setting into discrete endpoint fields for WebView.
   static ({String host, int port, String username, String password})?
   parseHttpProxy(String raw) {
@@ -177,9 +194,16 @@ class PlatformBridge {
         ? trimmed
         : 'http://$trimmed';
     final uri = Uri.tryParse(normalized);
+    // Dart normalizes away an explicitly specified default HTTP port.
+    final explicitDefault =
+        uri?.scheme == 'http' &&
+        normalized.endsWith(':80') &&
+        uri!.path.isEmpty &&
+        !uri.hasQuery &&
+        !uri.hasFragment;
     if (uri == null ||
         uri.host.isEmpty ||
-        !uri.hasPort ||
+        (!uri.hasPort && !explicitDefault) ||
         uri.port < 1 ||
         uri.port > 65535) {
       return null;
@@ -220,6 +244,7 @@ class PlatformBridge {
       };
     }
     try {
+      _webViewProxySupported = false;
       final ok = await _channel.invokeMethod<bool>('setWebViewProxy', payload);
       _webViewProxySupported = ok;
       return ok ?? false;

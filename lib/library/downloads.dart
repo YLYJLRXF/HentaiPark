@@ -18,6 +18,7 @@ import '../data/database.dart';
 import '../engine/background_downloads.dart';
 import '../engine/cancellation.dart';
 import '../engine/source_manager.dart';
+import '../images/image_format.dart';
 import '../images/image_tasks.dart';
 import '../images/park_image.dart';
 import '../video/local_hls_media.dart';
@@ -1053,6 +1054,7 @@ class DownloadManager extends ChangeNotifier {
         },
       );
       final manifest = <Map<String, dynamic>>[];
+      final existing = await existingPages(dir);
       final chapterId = chapter.id == '_' ? null : chapter.id;
       var next = 0;
       Future<void> worker() async {
@@ -1060,9 +1062,12 @@ class DownloadManager extends ChangeNotifier {
           _checkRunning(t, token);
           final i = next++;
           final page = images.pages[i];
-          final name = '${(i + 1).toString().padLeft(4, '0')}.img';
-          final file = File(p.join(dir.path, name));
-          if (!await file.exists() || await file.length() == 0) {
+          final stem = pageStem(i);
+          var name = existing[stem];
+          final prior = name == null
+              ? null
+              : await t.chapterFile(chapter.id, name);
+          if (prior == null || await prior.length() == 0) {
             final bytes = await ParkImage.page(
               t.item.source,
               t.item.id,
@@ -1071,6 +1076,8 @@ class DownloadManager extends ChangeNotifier {
               page,
             ).loadBytes(cancelToken: token, priority: ImagePriority.background);
             _checkRunning(t, token);
+            name = '$stem${imageExtension(bytes)}';
+            final file = File(p.join(dir.path, name));
             final part = File('${file.path}.part');
             await part.writeAsBytes(bytes, flush: true);
             _checkRunning(t, token);
@@ -1418,12 +1425,11 @@ class DownloadManager extends ChangeNotifier {
         return null;
       }
       final result = <PageImage>[];
+      final existing = await existingPages(pending.parent);
       for (final (index, entry) in (json['pages'] as List).indexed) {
         final page = (entry as Map).cast<String, dynamic>();
-        final local = await t.chapterFile(
-          chapter,
-          '${(index + 1).toString().padLeft(4, '0')}.img',
-        );
+        final name = existing[pageStem(index)];
+        final local = name == null ? null : await t.chapterFile(chapter, name);
         result.add(
           PageImage({
             ...page,

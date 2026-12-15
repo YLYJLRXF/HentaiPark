@@ -7,6 +7,7 @@ plugins {
 }
 
 // 正式发布必须提供被 Git 忽略的 key.properties；CI 可明确选择无签名构建校验。
+val parkLocal = providers.gradleProperty("parkLocal").orNull == "true"
 val verifyUnsignedBuild = providers.gradleProperty("verifyUnsignedBuild").orNull == "true"
 val keystoreProperties = Properties().apply {
     val file = rootProject.file("key.properties")
@@ -34,11 +35,21 @@ android {
 
     defaultConfig {
         applicationId = "com.hentaipark.hentai_park"
+        manifestPlaceholders["parkLabel"] = if (parkLocal) "HentaiPark R3" else "HentaiPark"
+        if (parkLocal) {
+            applicationIdSuffix = ".r3"
+            versionNameSuffix = "+r3.5.9"
+        }
         minSdk = 24
         targetSdk = flutter.targetSdkVersion
         // 分 ABI 构建由 Flutter 自动调整 versionCode。
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+    }
+
+    // This edition is updated with a separately signed APK, never from upstream.
+    if (parkLocal) {
+        sourceSets.getByName("release").manifest.srcFile("src/localRelease/AndroidManifest.xml")
     }
 
     signingConfigs {

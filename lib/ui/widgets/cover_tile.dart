@@ -130,6 +130,13 @@ class _CoverTileState extends State<CoverTile> {
         ? Tag(item.badge, onImage: true)
         : null;
     final metadata = workMetadata(item, showSource: widget.showSource);
+    final large = item.json['coverLarge'];
+    final showLarge =
+        large is String &&
+        large.startsWith('https://') &&
+        !AppSettings.instance.dataSaver &&
+        AppSettings.instance.gridColumns == 2 &&
+        Uri.tryParse(large)?.host == Uri.tryParse(item.cover)?.host;
     final onTap =
         widget.onTap ??
         () => Nav.openWork(
@@ -201,7 +208,7 @@ class _CoverTileState extends State<CoverTile> {
                                 )
                               : CoverImage(
                                   source: item.source,
-                                  url: item.cover,
+                                  url: showLarge ? large : item.cover,
                                   sourceBlurred:
                                       item.json['coverBlurred'] == true,
                                   title: item.title,

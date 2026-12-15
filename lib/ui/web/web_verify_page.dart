@@ -59,6 +59,19 @@ class _WebVerifyPageState extends State<WebVerifyPage> {
   double _progress = 0;
   bool _done = false;
   Timer? _poll;
+  Timer? _slowTimer;
+  bool _slow = false;
+
+  void _watchLoad() {
+    _slowTimer?.cancel();
+    _slow = false;
+    _slowTimer = Timer(const Duration(seconds: 15), () {
+      if (mounted && _loading && !_sessionClosed && !_browserFailed) {
+        setState(() => _slow = true);
+      }
+    });
+  }
+
   String _status = '';
   bool _browserFailed = false;
   int _browserGeneration = 0;
@@ -173,6 +186,7 @@ class _WebVerifyPageState extends State<WebVerifyPage> {
   void initState() {
     super.initState();
     _logLogin('open', 'started');
+    _watchLoad();
     _browserFailed = !_allowed(widget.url);
     if (!_browserFailed) {
       _trackSourceUri(widget.url);
@@ -223,6 +237,7 @@ class _WebVerifyPageState extends State<WebVerifyPage> {
 
   void _retryBrowser() {
     if (_sessionClosed || !_allowed(widget.url)) return;
+    _watchLoad();
     final old = _keepAlive;
     _keepAlive = InAppWebViewKeepAlive();
     PendingDisposals.instance.add(InAppWebViewController.disposeKeepAlive(old));
@@ -243,6 +258,7 @@ class _WebVerifyPageState extends State<WebVerifyPage> {
   void dispose() {
     _logLogin('close', _done ? 'success' : 'cancelled');
     _poll?.cancel();
+    _slowTimer?.cancel();
     _unregisterSession?.call();
     _sessionClosed = true;
     PendingDisposals.instance.add(
@@ -364,9 +380,10 @@ class _WebVerifyPageState extends State<WebVerifyPage> {
             hasCredentials &&
             m.requiredCookies.every((k) => (values[k] ?? '').isNotEmpty);
         _logLogin('credentials', ready ? 'ready' : 'missing');
-        if (values.isNotEmpty &&
-            hasCredentials &&
-            m.requiredCookies.every((k) => (values[k] ?? '').isNotEmpty)) {
+        if (!ready && manual && mounted) {
+          setState(() => _status = '尚未识别到登录，请确认网页显示账号后点击完成；如有验证提示，请先完成验证');
+        }
+        if (ready) {
           _done = true;
           try {
             final ua = await c.evaluateJavascript(
@@ -427,6 +444,7 @@ class _WebVerifyPageState extends State<WebVerifyPage> {
 
   @override
   Widget build(BuildContext context) {
+    final browserGeneration = _browserGeneration;
     final name =
         SourceManager.instance.manifest(widget.source)?.name ?? widget.source;
     return Scaffold(
@@ -438,7 +456,16 @@ class _WebVerifyPageState extends State<WebVerifyPage> {
           IconButton(
             tooltip: tr('刷新'),
             icon: const Icon(Icons.refresh_rounded),
-            onPressed: () => _c?.reload(),
+            onPressed: _sessionClosed
+                ? null
+                : () {
+                    if (_browserFailed || _c == null) {
+                      _retryBrowser();
+                    } else {
+                      _watchLoad();
+                      _c?.reload();
+                    }
+                  },
           ),
           TextButton(
             onPressed: _browserFailed || _loading
@@ -470,7 +497,11 @@ class _WebVerifyPageState extends State<WebVerifyPage> {
                 const SizedBox(width: 10),
                 Expanded(
                   child: Text(
-                    widget.confirmation ? _status : tr(_status),
+                    _slow
+                        ? tr('加载较慢，请刷新或检查代理。第三方登录卡住时可返回使用站点账号。')
+                        : widget.confirmation
+                        ? _status
+                        : tr(_status),
                     style: context.text.bodySmall,
                   ),
                 ),
@@ -502,7 +533,22 @@ class _WebVerifyPageState extends State<WebVerifyPage> {
                     ),
                     onWebViewCreated: (c) => _c = c,
                     onReceivedError: (_, request, error) {
-                      if (request.isForMainFrame != true) return;
+                      if (request.isForMainFrame != true ||
+                          _sessionClosed ||
+                          !mounted ||
+                          browserGeneration != _browserGeneration) {
+                        return;
+                      }
+                      if (error.type == WebResourceErrorType.HOST_LOOKUP ||
+                          error.type ==
+                              WebResourceErrorType.CANNOT_CONNECT_TO_HOST ||
+                          error.type == WebResourceErrorType.TIMEOUT) {
+                        _slowTimer?.cancel();
+                        setState(() {
+                          _browserFailed = true;
+                          _slow = false;
+                        });
+                      }
                       _logLogin('page', 'failure');
                       AppLog.error(
                         SourceError('NETWORK', '浏览器请求失败'),
@@ -570,6 +616,12 @@ class _WebVerifyPageState extends State<WebVerifyPage> {
                       return NavigationActionPolicy.ALLOW;
                     },
                     onLoadStart: (controller, url) async {
+                      if (!mounted ||
+                          _sessionClosed ||
+                          browserGeneration != _browserGeneration) {
+                        return;
+                      }
+                      _watchLoad();
                       _navigationGeneration++;
                       _loading = true;
                       _progress = 0;
@@ -592,8 +644,17 @@ class _WebVerifyPageState extends State<WebVerifyPage> {
                       }
                     },
                     onLoadStop: (_, url) {
+                      if (!mounted ||
+                          _sessionClosed ||
+                          browserGeneration != _browserGeneration) {
+                        return;
+                      }
                       if (_allowed(url?.toString())) {
-                        _loading = false;
+                        _slowTimer?.cancel();
+                        setState(() {
+                          _loading = false;
+                          _slow = false;
+                        });
                         _check();
                       }
                     },

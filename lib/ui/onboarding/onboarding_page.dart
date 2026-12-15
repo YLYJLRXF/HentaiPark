@@ -10,6 +10,7 @@ import '../../core/platform_capabilities.dart';
 import '../../core/settings.dart';
 import '../kit/kit.dart';
 import '../theme.dart';
+import '../widgets/connection_row.dart';
 
 /// 首次使用先确认年龄，再设置隐私与分类；后续步骤可返回调整。
 /// Existing users who upgrade see only the age step.
@@ -211,9 +212,17 @@ class _OnboardingPageState extends State<OnboardingPage> {
     }),
     builder: (context, _) => _frame(
       context,
-      title: tr('隐私偏好'),
-      message: tr('都可以稍后在“我的 → 隐私与安全”中修改。'),
+      title: tr(AppSettings.localEdition ? '网络与隐私' : '隐私偏好'),
+      message: tr(
+        AppSettings.localEdition
+            ? '使用手机网络或 VPN 可直接继续。需要 HTTP 代理时，点下方设置并测试。'
+            : '都可以稍后在“我的 → 隐私与安全”中修改。',
+      ),
       body: [
+        if (AppSettings.localEdition) ...[
+          const RowGroup(margin: EdgeInsets.zero, children: [ConnectionRow()]),
+          const SizedBox(height: Gap.m),
+        ],
         RowGroup(
           margin: EdgeInsets.zero,
           children: [

@@ -18,6 +18,7 @@ import 'domains.dart';
 import 'network_client.dart';
 import 'request_lifecycle.dart';
 import 'request_retry.dart';
+import 'source_rate_limit.dart';
 
 /// 二进制传输仍通过同一域名隔离、TLS 和重定向策略。
 Object? decodeSourceBody(Map<String, dynamic> request) {
@@ -50,6 +51,7 @@ class HttpService {
       'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36';
 
   late Dio _dio;
+  final _rateLimit = SourceRateLimit();
   String _proxy = '';
 
   void init() {
@@ -95,6 +97,35 @@ class HttpService {
     AgeConfirmationConfig? confirmation,
   }) async {
     _throwIfCancelled(cancelToken);
+    final host = _httpUri(o['url'].toString()).host;
+    _rateLimit.check(partition, host);
+    final Map<String, Object?> result;
+    try {
+      result = await _sourceRequest(
+        o,
+        partition: partition,
+        domains: domains,
+        cancelToken: cancelToken,
+        confirmation: confirmation,
+      );
+    } on SourceError catch (error) {
+      if (error.status == 429) _rateLimit.record(partition, host, null);
+      rethrow;
+    }
+    if (result['status'] == 429) {
+      final headers = result['headers'] as Map?;
+      _rateLimit.record(partition, host, headers?['retry-after']?.toString());
+    }
+    return result;
+  }
+
+  Future<Map<String, Object?>> _sourceRequest(
+    Map<String, dynamic> o, {
+    required String partition,
+    required List<String> domains,
+    CancelToken? cancelToken,
+    AgeConfirmationConfig? confirmation,
+  }) async {
     final connectAddress = o['connectAddress'];
     if (connectAddress != null &&
         (connectAddress is! String ||

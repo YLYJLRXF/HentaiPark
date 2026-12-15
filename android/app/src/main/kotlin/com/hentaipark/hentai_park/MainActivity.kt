@@ -122,6 +122,35 @@ class MainActivity : FlutterFragmentActivity() {
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "hentai_park/platform").also {
             it.setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "copyImage", "copyImages" -> try {
+                        val names = if (call.method == "copyImage") listOf(call.arguments as String)
+                            else (call.arguments as List<*>).map { it as String }
+                        require(names.isNotEmpty() && names.distinct().size == names.size)
+                        val dir = java.io.File(cacheDir, "park_cache/clipboard")
+                        val uris = names.map { name ->
+                            require(name.matches(Regex("""[0-9]+\.(jpg|png|webp|gif|avif|bmp|heif|heic)""")))
+                            val file = java.io.File(dir, name)
+                            require(file.isFile && file.length() > 0)
+                            androidx.core.content.FileProvider.getUriForFile(this, "$packageName.updates", file)
+                        }
+                        val clip = android.content.ClipData.newUri(contentResolver, "Image", uris.first())
+                        for (uri in uris.drop(1)) {
+                            val item = android.content.ClipData.Item(uri)
+                            if (Build.VERSION.SDK_INT >= 26) clip.addItem(contentResolver, item)
+                            else clip.addItem(item)
+                        }
+                        if (Build.VERSION.SDK_INT >= 33) {
+                            clip.description.extras = android.os.PersistableBundle().apply {
+                                putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true)
+                            }
+                        }
+                        getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(clip)
+                        val keep = names.toHashSet()
+                        dir.listFiles()?.forEach { if (it.name !in keep && it.isFile && it.lastModified() < System.currentTimeMillis() - 86400000L) it.delete() }
+                        result.success(null)
+                    } catch (_: Exception) {
+                        result.error("COPY_FAILED", null, null)
+                    }
                     "startVoicePlayback" -> {
                         val args = call.arguments as? Map<*, *>
                         val id = args?.get("id") as? String
@@ -222,6 +251,30 @@ class MainActivity : FlutterFragmentActivity() {
                         if (call.arguments == true) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
                         else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
                         result.success(null)
+                    }
+                    "getAppNetworkMode" -> {
+                        // Only inspect this application's current default route.
+                        val cm = getSystemService(android.net.ConnectivityManager::class.java)
+                        val network = cm?.activeNetwork
+                        val caps = network?.let { cm?.getNetworkCapabilities(it) }
+                        result.success(when {
+                            network == null -> "offline"
+                            caps == null -> "unknown"
+                            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN) -> "vpn"
+                            else -> "network"
+                        })
+                    }
+                    "getSystemHttpProxy" -> {
+                        // A PAC script or bypass list cannot be represented by one global endpoint.
+                        val proxy = getSystemService(android.net.ConnectivityManager::class.java)?.defaultProxy
+                        val host = proxy?.host.orEmpty().trim()
+                        if (proxy == null || host.isEmpty() || proxy.port !in 1..65535 ||
+                            proxy.pacFileUrl != android.net.Uri.EMPTY || !proxy.exclusionList.isNullOrEmpty()) {
+                            result.success(null)
+                        } else {
+                            val address = if (host.contains(':') && !host.startsWith("[")) "[$host]" else host
+                            result.success("$address:${proxy.port}")
+                        }
                     }
                     "setWebViewProxy" -> WebViewProxy.apply(call.arguments, result)
                     "interceptVolume" -> {

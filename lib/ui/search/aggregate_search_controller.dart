@@ -45,9 +45,22 @@ class AggregateSearchController extends ChangeNotifier {
     final run = _run;
     if (_disposed || run == null || results[source]?.loading != false) return;
     results[source] = AggregateResult();
-    run.queue.add(source);
+    run.queue.addFirst(source);
     notifyListeners();
     _pump(run);
+  }
+
+  // An authentication change invalidates only this site's result. If its
+  // previous request is still running, wait for it before reusing the session.
+  void accountChanged(String source) {
+    final run = _run;
+    final result = results[source];
+    if (_disposed || run == null || result == null) return;
+    if (!result.loading) {
+      retry(source);
+    } else if (!run.queue.contains(source)) {
+      run.invalidated.add(source);
+    }
   }
 
   bool _current(_SearchRun run) => !_disposed && identical(run, _run);
@@ -68,7 +81,12 @@ class AggregateSearchController extends ChangeNotifier {
     } finally {
       run.active--;
       if (_current(run)) {
-        results[source]!.loading = false;
+        if (run.invalidated.remove(source)) {
+          results[source] = AggregateResult();
+          run.queue.addFirst(source);
+        } else {
+          results[source]!.loading = false;
+        }
         notifyListeners();
         _pump(run);
       }
@@ -88,5 +106,6 @@ class _SearchRun {
   final AggregateLoader loader;
   final Queue<String> queue;
   final token = CancelToken();
+  final invalidated = <String>{};
   int active = 0;
 }

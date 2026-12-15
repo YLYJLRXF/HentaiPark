@@ -553,7 +553,9 @@ class PagedSliverGrid extends StatelessWidget {
           c.loadMore();
         }
       },
-      child: const SizedBox(height: 40),
+      child: Center(
+        child: OutlinedButton(onPressed: c.loadMore, child: Text(tr('加载更多'))),
+      ),
     );
   }
 
