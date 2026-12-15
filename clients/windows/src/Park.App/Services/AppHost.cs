@@ -22,6 +22,7 @@ public sealed class AppHost
     public BackupService Backups { get; private set; } = null!;
     public DownloadCoordinator Downloads { get; private set; } = null!;
     public SourceCookieStore Cookies { get; private set; } = null!;
+    public SiteBrowser Browser { get; private set; } = null!;
     public ParkHttpService Http { get; private set; } = null!;
     public ImagePipeline Images { get; private set; } = null!;
     public WebViewJsEngine JsEngine { get; private set; } = null!;
@@ -62,6 +63,7 @@ public sealed class AppHost
     {
         if (_initialized) return;
         AppPaths.EnsureDirectories();
+        _ = Task.Run(ImageBatchFiles.RemoveExpired);
 
         await AppLog.Instance.InitializeAsync();
         Database = new ParkDatabase();
@@ -87,7 +89,8 @@ public sealed class AppHost
         Cookies = new SourceCookieStore();
         await Cookies.LoadAllAsync();
 
-        Http = new ParkHttpService(Cookies);
+        Browser = new SiteBrowser();
+        Http = new ParkHttpService(Cookies) { BrowserGet = Browser.ReadAsync };
         Images = new ImagePipeline(Http);
 
         JsEngine = new WebViewJsEngine(
@@ -118,6 +121,7 @@ public sealed class AppHost
             },
             stop: async () =>
             {
+                Browser.Stop();
                 MediaProxy.Dispose();
                 await JsEngine.DisposeAsync();
                 Http.Dispose();
@@ -160,18 +164,22 @@ public sealed class AppHost
         using var sem = new SemaphoreSlim(pageConcurrency, pageConcurrency);
         using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
 
+        var existing = await Task.Run(() => DownloadImage.Pages(task.DirectoryPath, upgrade: true), ct);
+        var completed = 0;
+        task.CompletedUnits = 0;
         var workers = pages.Select(async page =>
         {
             await sem.WaitAsync(linkedCts.Token);
             try
             {
-                var filePath = Path.Combine(task.DirectoryPath, $"{page.Index:D4}.img");
-                if (!File.Exists(filePath) && !string.IsNullOrEmpty(page.Url))
+                if (!existing.ContainsKey(page.Index))
                 {
+                    if (string.IsNullOrEmpty(page.Url)) throw new InvalidDataException("Missing image URL");
                     var bytes = await Images.FetchImageBytesAsync(src, page.Url, page.Headers, linkedCts.Token);
+                    var filePath = DownloadImage.Destination(task.DirectoryPath, page.Index, bytes);
                     await AppPaths.WriteFileAtomicAsync(filePath, bytes, linkedCts.Token);
                 }
-                task.CompletedUnits++;
+                lock (existing) task.CompletedUnits = ++completed;
                 Downloads.NotifyProgress();
             }
             catch

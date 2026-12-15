@@ -3,6 +3,7 @@ using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Park.Core.Configuration;
+using Park.Engine.Security;
 
 namespace Park.Engine.Network;
 
@@ -36,7 +37,7 @@ public sealed class SourceCookieStore
             try
             {
                 var raw = await File.ReadAllTextAsync(file, ct).ConfigureAwait(false);
-                var list = JsonSerializer.Deserialize<List<StoredCookie>>(raw) ?? [];
+                var list = JsonSerializer.Deserialize<List<StoredCookie>>(LocalAccountData.Open("cookies/" + partition, raw)) ?? [];
                 _partitions[partition] = PruneExpired(list);
             }
             catch
@@ -195,9 +196,13 @@ public sealed class SourceCookieStore
         return Path.Combine(AppPaths.CookiesDir, $"{safe}.json");
     }
 
-    private static Task PersistPartitionAsync(string partition, List<StoredCookie> cookies, CancellationToken ct)
+    private readonly ConcurrentDictionary<string, bool> _accountPartitions = new();
+    public void ProtectAccount(string partition) => _accountPartitions[partition] = true;
+
+    private Task PersistPartitionAsync(string partition, List<StoredCookie> cookies, CancellationToken ct)
     {
         var json = JsonSerializer.Serialize(cookies);
+        if (_accountPartitions.ContainsKey(partition)) json = LocalAccountData.Seal("cookies/" + partition, json);
         return AppPaths.WriteTextAtomicAsync(GetPartitionPath(partition), json, ct);
     }
 }

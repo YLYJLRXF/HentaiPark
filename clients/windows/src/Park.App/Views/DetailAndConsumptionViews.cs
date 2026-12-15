@@ -24,6 +24,12 @@ using Windows.System;
 
 namespace Park.App.Views;
 
+public sealed class DetailPosition
+{
+    public double Vertical { get; set; }
+    public double Horizontal { get; set; }
+}
+
 public static class WorkDetailAndReadersViews
 {
     private static StackPanel CreateTagSection(WorkDetail detail, WorkNavigationCallbacks callbacks, Func<string, string> translate, List<string> selected)
@@ -118,7 +124,7 @@ public static class WorkDetailAndReadersViews
         WorkItem initialWork,
         MainWindow hostWindow,
         WorkNavigationCallbacks callbacks,
-        List<string>? selectedTags = null)
+        List<string>? selectedTags = null, DetailPosition? position = null)
     {
         selectedTags ??= [];
         var c = ParkTheme.Current;
@@ -184,7 +190,7 @@ public static class WorkDetailAndReadersViews
                     coverBox.Children.Add(phIcon);
                     coverBox.Children.Add(coverImg);
                     if (!string.IsNullOrEmpty(detail.Item.Cover))
-                        _ = WorkCardBuilder.LoadCoverIntoImageAsync(srcRec?.Manifest, detail.Item.Cover, coverImg, phIcon);
+                        _ = WorkCardBuilder.LoadCoverIntoImageAsync(srcRec?.Manifest, detail.Item.Cover, coverImg, phIcon, copyable: true);
                     heroGrid.Children.Add(coverBox);
 
                     var rightCol = new StackPanel { Spacing = 14 };
@@ -323,10 +329,20 @@ public static class WorkDetailAndReadersViews
                         foreach (var r in detail.Related.Where(w => !AppHost.Instance.CurrentBlockEngine.IsBlocked(w)))
                             relRow.Children.Add(WorkCardBuilder.CreateCard(r, callbacks, width: 162));
                         relScroll.Content = relRow;
+                        if (position != null)
+                        {
+                            relScroll.Loaded += (_, _) => relScroll.ChangeView(position.Horizontal, null, null, true);
+                            relScroll.ViewChanged += (_, _) => { if (relScroll.IsLoaded) position.Horizontal = relScroll.HorizontalOffset; };
+                        }
                         outer.Children.Add(relScroll);
                     }
 
                     scroll.Content = outer;
+                    if (position != null)
+                    {
+                        scroll.Loaded += (_, _) => scroll.ChangeView(null, position.Vertical, null, true);
+                        scroll.ViewChanged += (_, _) => { if (scroll.IsLoaded) position.Vertical = scroll.VerticalOffset; };
+                    }
                     stageHost.Children.Add(scroll);
                 });
             }
@@ -336,7 +352,18 @@ public static class WorkDetailAndReadersViews
                 {
                     stageHost.Children.Clear();
                     var retry = ParkKit.PrimaryButton(L.Tr("重试"), "\uE72C", () => _ = LoadDetailAsync());
-                    stageHost.Children.Add(ParkKit.EmptyState("\uE783", ex.Message, initialWork.Source, retry));
+                    var source = AppHost.Instance.Sources.GetSource(initialWork.Source);
+                    if (ex is SourceError { Code: "LOGIN_REQUIRED" } && source != null && SiteAccountDialog.Supported(source))
+                        retry = SiteAccountDialog.Entry(stageHost, source, LoadDetailAsync, true);
+                    var state = ParkKit.EmptyState("\uE783", ex.Message, initialWork.Source, retry);
+                    if (ex is SourceError { Code: "LOGIN_REQUIRED" } && source != null &&
+                        (SiteAccountDialog.Website(source, initialWork.RawJson["url"]?.ToString()) ??
+                         SiteAccountDialog.Website(source)) is { } external)
+                    {
+                        external.HorizontalAlignment = HorizontalAlignment.Center;
+                        ((StackPanel)state.Child).Children.Add(external);
+                    }
+                    stageHost.Children.Add(state);
                 });
             }
         }
@@ -389,7 +416,7 @@ public static class WorkDetailAndReadersViews
             else if (blk.Type == "image" && !string.IsNullOrEmpty(blk.Url))
             {
                 var blkImg = new Image { MaxHeight = 680, Stretch = Stretch.Uniform };
-                _ = WorkCardBuilder.LoadCoverIntoImageAsync(AppHost.Instance.Sources.GetSource(detail.Item.Source)?.Manifest, blk.Url, blkImg);
+                _ = WorkCardBuilder.LoadCoverIntoImageAsync(AppHost.Instance.Sources.GetSource(detail.Item.Source)?.Manifest, blk.Url, blkImg, copyable: true);
                 articleStack.Children.Add(blkImg);
             }
         }
@@ -567,7 +594,7 @@ public static class WorkDetailAndReadersViews
         string chapterId,
         string chapterTitle,
         int initialPage,
-        MainWindow hostWindow)
+        MainWindow hostWindow, DownloadTaskItem? offline = null)
     {
         var c = ParkTheme.Current;
         var srcManifest = AppHost.Instance.Sources.GetSource(detail.Item.Source)?.Manifest;
@@ -604,6 +631,34 @@ public static class WorkDetailAndReadersViews
         var pages = new List<ChapterPage>();
         var currentIndex = Math.Max(0, initialPage);
 
+        var local = new SortedDictionary<int, string>();
+        var visible = new List<(Image Image, ChapterPage Page)>();
+        ChapterPage? selected = null;
+        Task<byte[]> Read(ChapterPage page) => offline != null
+            ? File.ReadAllBytesAsync(local[page.Index])
+            : AppHost.Instance.Images.FetchImageBytesAsync(srcManifest, page.Url!, page.Headers);
+
+        void Bind(Image image, ChapterPage page)
+        {
+            visible.Add((image, page));
+            image.PointerPressed += (_, _) => selected = page;
+            WorkCardBuilder.EnableImageCopy(image, () => Read(page));
+            _ = WorkCardBuilder.LoadImageAsync(image, () => Read(page));
+        }
+
+        void CopyCurrent()
+        {
+            if (visible.Count == 0) return;
+            var page = selected ?? pages[currentIndex];
+            if (verticalMode)
+            {
+                var middle = canvasHost.ActualHeight / 2;
+                page = visible.MinBy(v => Math.Abs(v.Image.TransformToVisual(canvasHost)
+                    .TransformPoint(new Windows.Foundation.Point(0, v.Image.ActualHeight / 2)).Y - middle)).Page;
+            }
+            _ = WorkCardBuilder.CopyImageAsync(root, () => Read(page));
+        }
+
         var chromeBar = new Border
         {
             HorizontalAlignment = HorizontalAlignment.Center,
@@ -626,6 +681,17 @@ public static class WorkDetailAndReadersViews
         chromeStack.Children.Add(pageBadge);
         chromeStack.Children.Add(nextBtn);
         chromeStack.Children.Add(dualBtn);
+        chromeStack.Children.Add(ParkKit.TonalButton(L.Tr("复制图片"), "\uE8C8", onClick: CopyCurrent));
+        var batch = ParkKit.TonalButton(L.Tr("批量复制"), "\uE8C8");
+        batch.Visibility = Visibility.Collapsed;
+        batch.Click += async (_, _) =>
+        {
+            var choices = pages.Select((page, index) => new ImageBatchDialog.Choice(
+                L.Tr("第 {value0} 页", new Dictionary<string, object?> { ["value0"] = index + 1 }),
+                () => Read(page))).ToList();
+            await ImageBatchDialog.ShowAsync(root, choices, selected == null ? currentIndex : pages.IndexOf(selected));
+        };
+        chromeStack.Children.Add(batch);
         chromeStack.Children.Add(fullBtn);
         chromeBar.Child = chromeStack;
         root.Children.Add(chromeBar);
@@ -639,6 +705,8 @@ public static class WorkDetailAndReadersViews
             _ = AppHost.Instance.Library.RecordReadingProgressAsync(
                 detail.Item, chapterId, chapterTitle, currentIndex, pages.Count, currentIndex >= pages.Count - 1);
 
+            visible.Clear();
+            selected = null;
             canvasHost.Children.Clear();
             if (verticalMode)
             {
@@ -647,8 +715,7 @@ public static class WorkDetailAndReadersViews
                 foreach (var p in pages)
                 {
                     var img = new Image { Stretch = Stretch.Uniform, MinHeight = 320 };
-                    if (!string.IsNullOrEmpty(p.Url))
-                        _ = WorkCardBuilder.LoadCoverIntoImageAsync(srcManifest, p.Url, img);
+                    Bind(img, p);
                     sp.Children.Add(img);
                 }
                 sv.Content = sp;
@@ -661,8 +728,7 @@ public static class WorkDetailAndReadersViews
             {
                 var sv = new ScrollViewer { ZoomMode = ZoomMode.Enabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
                 var img = new Image { Stretch = Stretch.Uniform };
-                if (!string.IsNullOrEmpty(pages[currentIndex].Url))
-                    _ = WorkCardBuilder.LoadCoverIntoImageAsync(srcManifest, pages[currentIndex].Url!, img);
+                Bind(img, pages[currentIndex]);
                 sv.Content = img;
                 canvasHost.Children.Add(sv);
             }
@@ -678,8 +744,8 @@ public static class WorkDetailAndReadersViews
 
                 var leftImg = new Image { Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Right };
                 var rightImg = new Image { Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Left };
-                if (!string.IsNullOrEmpty(leftPage.Url)) _ = WorkCardBuilder.LoadCoverIntoImageAsync(srcManifest, leftPage.Url, leftImg);
-                if (!string.IsNullOrEmpty(rightPage.Url)) _ = WorkCardBuilder.LoadCoverIntoImageAsync(srcManifest, rightPage.Url, rightImg);
+                Bind(leftImg, leftPage);
+                Bind(rightImg, rightPage);
 
                 Grid.SetColumn(leftImg, 0);
                 Grid.SetColumn(rightImg, 1);
@@ -709,7 +775,13 @@ public static class WorkDetailAndReadersViews
 
         root.KeyDown += (_, e) =>
         {
-            if (e.Key is VirtualKey.Right or VirtualKey.D or VirtualKey.Space) { e.Handled = true; StepPages(1); }
+            if (e.Key == VirtualKey.C && Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(
+                VirtualKey.Control).HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down))
+            {
+                e.Handled = true;
+                CopyCurrent();
+            }
+            else if (e.Key is VirtualKey.Right or VirtualKey.D or VirtualKey.Space) { e.Handled = true; StepPages(1); }
             else if (e.Key is VirtualKey.Left or VirtualKey.A) { e.Handled = true; StepPages(-1); }
             else if (e.Key == VirtualKey.F11) { e.Handled = true; NativeWindowHelper.ToggleFullScreen(hostWindow); }
         };
@@ -724,10 +796,19 @@ public static class WorkDetailAndReadersViews
         {
             try
             {
-                var loaded = await AppHost.Instance.Sources.FetchChapterPagesAsync(detail.Item.Source, detail.Item.Id, chapterId);
+                IReadOnlyList<ChapterPage> loaded;
+                if (offline is null)
+                    loaded = await AppHost.Instance.Sources.FetchChapterPagesAsync(detail.Item.Source, detail.Item.Id, chapterId);
+                else
+                {
+                    local = await Task.Run(() => Park.Engine.Images.DownloadImage.Pages(offline.DirectoryPath));
+                    loaded = local.Keys.Select(i => new ChapterPage(i, null, null, null, [], null, null, null)).ToList();
+                    if (loaded.Count == 0) throw new InvalidDataException(L.Tr("没有结果"));
+                }
                 root.DispatcherQueue.TryEnqueue(() =>
                 {
                     pages.AddRange(loaded);
+                    batch.Visibility = pages.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
                     RenderCurrentSpread();
                     root.Focus(FocusState.Programmatic);
                 });

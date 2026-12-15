@@ -13,6 +13,7 @@ using Park.Core.Localization;
 using Park.Core.Models;
 using System.Text.Json.Nodes;
 using Park.Engine.Sources;
+using Park.Engine.Network;
 using Park.Library;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage.Pickers;
@@ -95,7 +96,7 @@ public static class LibraryAndSettingsViews
         return new ScrollViewer { Content = stack };
     }
 
-    public static FrameworkElement CreateDownloadsView(WorkNavigationCallbacks callbacks)
+    public static FrameworkElement CreateDownloadsView(MainWindow hostWindow)
     {
         var c = ParkTheme.Current;
         var stack = new StackPanel { Spacing = 18, Padding = new Thickness(24, 18, 24, 36) };
@@ -162,6 +163,11 @@ public static class LibraryAndSettingsViews
 
                 var btns = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
                 var captured = t;
+                if (t.Status == DownloadStatus.Completed && File.Exists(Path.Combine(t.DirectoryPath, "pages.json")))
+                    btns.Children.Add(ParkKit.TonalButton(L.Tr("阅读"), onClick: () =>
+                        hostWindow.NavigatePrimary(() => WorkDetailAndReadersViews.CreateComicReaderView(
+                            new WorkDetail(t.Work, "", "", [], null, t.ChapterId, [], [], [], []),
+                            t.ChapterId, t.ChapterTitle, 0, hostWindow, t))));
                 if (t.Status == DownloadStatus.Running)
                     btns.Children.Add(ParkKit.TonalButton(L.Tr("暂停"), onClick: () => AppHost.Instance.Downloads.Pause(captured.Uid)));
                 else if (t.Status is DownloadStatus.Paused or DownloadStatus.Failed)
@@ -234,6 +240,7 @@ public static class LibraryAndSettingsViews
         };
 
         var filterBox = new TextBox { PlaceholderText = L.Tr("搜索") };
+        var accountOnly = new CheckBox { Content = L.Tr("站点账号") };
         var listContainer = new StackPanel { Spacing = 12 };
 
         void RebuildList()
@@ -241,6 +248,7 @@ public static class LibraryAndSettingsViews
             listContainer.Children.Clear();
             var q = filterBox.Text?.Trim() ?? string.Empty;
             var sources = AppHost.Instance.Sources.AllSources
+                .Where(s => accountOnly.IsChecked != true || s.Manifest.RawManifest["account"] is JsonObject)
                 .Where(s => string.IsNullOrEmpty(q) ||
                             s.Manifest.Name.Contains(q, StringComparison.OrdinalIgnoreCase) ||
                             s.Key.Contains(q, StringComparison.OrdinalIgnoreCase))
@@ -283,7 +291,22 @@ public static class LibraryAndSettingsViews
                     MinWidth = 48,
                 };
                 toggle.Toggled += (_, _) => AppHost.Instance.Sources.SetSourceEnabled(captured.Key, toggle.IsOn);
-                Grid.SetColumn(toggle, 2);
+                if (SiteAccountDialog.Supported(s))
+                {
+                    g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    var account = SiteAccountDialog.Entry(g, s);
+                    account.IsEnabled = s.Enabled;
+                    toggle.Toggled += (_, _) => account.IsEnabled = toggle.IsOn;
+                    Grid.SetColumn(account, 2);
+                    g.Children.Add(account);
+                }
+                else if (s.Manifest.RawManifest["account"] is JsonObject && SiteAccountDialog.Website(s) is { } website)
+                {
+                    g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    Grid.SetColumn(website, 2);
+                    g.Children.Add(website);
+                }
+                Grid.SetColumn(toggle, g.ColumnDefinitions.Count - 1);
                 g.Children.Add(toggle);
                 return (UIElement)g;
             });
@@ -316,6 +339,8 @@ public static class LibraryAndSettingsViews
         stack.Children.Add(header);
         stack.Children.Add(statusBanner);
         stack.Children.Add(filterBox);
+        accountOnly.Click += (_, _) => RebuildList();
+        stack.Children.Add(accountOnly);
         stack.Children.Add(listContainer);
         RebuildList();
         return new ScrollViewer { Content = stack };
@@ -404,19 +429,7 @@ public static class LibraryAndSettingsViews
             MakeSettingRow(L.Tr("跟随 Windows 系统强调色"), sysAccentSwitch),
         ]));
 
-        // 2. Network & Proxy
-        var proxyInput = new TextBox
-        {
-            Text = AppSettings.Instance.Proxy,
-            PlaceholderText = "http://host:port",
-            Width = 260,
-        };
-        proxyInput.LostFocus += (_, _) => AppSettings.Instance.Proxy = proxyInput.Text;
-
-        body.Children.Add(ParkKit.RowGroupCard(L.Tr("HTTP 代理"),
-        [
-            MakeSettingRow(L.Tr("HTTP 代理"), proxyInput),
-        ]));
+        body.Children.Add(ParkKit.RowGroupCard(L.Tr("网络设置"), [ConnectionPanel.Create()]));
 
         // 3. Content Blocklist Editor
         var blockInput = new TextBox
@@ -541,7 +554,7 @@ public static class LibraryAndSettingsViews
             var versions = AppHost.Instance.Sources.AllSources.Take(10).ToDictionary(s => s.Key, s => s.Manifest.Version);
             logBox.Text = AppLog.Instance.ExportReport(
                 redacted: redactedCheck.IsChecked == true,
-                hasProxy: !string.IsNullOrEmpty(AppSettings.Instance.Proxy),
+                hasProxy: !string.IsNullOrEmpty(AppSettings.Instance.ActiveProxy),
                 pluginVersions: versions);
         }
         redactedCheck.Checked += (_, _) => RefreshLogs();

@@ -38,7 +38,8 @@ public static class AppPaths
                 return Path.Combine(AppContext.BaseDirectory, "data");
             }
             var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            return Path.Combine(localAppData, "HentaiPark");
+            var sideBySide = File.Exists(Path.Combine(AppContext.BaseDirectory, "r3.flag"));
+            return Path.Combine(localAppData, sideBySide ? "HentaiPark-R3" : "HentaiPark");
         }
     }
 

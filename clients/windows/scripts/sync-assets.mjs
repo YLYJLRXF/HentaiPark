@@ -79,6 +79,9 @@ for (const entry of sourceIndex.sources) {
   runtime.runInContext(context, {timeout: 1000});
   new vm.Script(bytes.toString('utf8')).runInContext(context, {timeout: 1000});
   entry.manifest = JSON.parse(vm.runInContext('JSON.stringify(Park.manifest(' + JSON.stringify(entry.key) + '))', context, {timeout: 1000}));
+  if (entry.manifest?.key !== entry.key || entry.manifest.version !== entry.version) {
+    throw new Error(`${entry.file} 的注册信息与清单不一致`);
+  }
   entry.scriptSha256 = createHash('sha256').update(bytes).digest('hex');
 }
 await writeFile(join(sourcesDir, 'index.json'), JSON.stringify(sourceIndex));

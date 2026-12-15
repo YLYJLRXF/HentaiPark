@@ -66,6 +66,13 @@ public sealed class WebViewJsEngine : IAsyncDisposable
         return _runtimeJs;
     }
 
+    public static string BrowserArguments(string proxy) => proxy switch
+    {
+        "system" => "",
+        "" => "--no-proxy-server",
+        _ => "--proxy-server=" + ParkHttpService.ProxyAddress(proxy)
+    };
+
     public async Task<CoreWebView2Environment> EnsureEnvironmentAsync()
     {
         if (_environment is not null) return _environment;
@@ -78,12 +85,7 @@ public sealed class WebViewJsEngine : IAsyncDisposable
             {
                 AreBrowserExtensionsEnabled = false,
             };
-            var proxy = AppSettings.Instance.Proxy;
-            if (!string.IsNullOrWhiteSpace(proxy))
-            {
-                var normalized = proxy.Contains("://", StringComparison.Ordinal) ? proxy : $"http://{proxy}";
-                opts.AdditionalBrowserArguments = $"--proxy-server=\"{normalized}\" --disable-features=msSmartScreenProtection";
-            }
+            opts.AdditionalBrowserArguments = BrowserArguments(AppSettings.Instance.ActiveProxy);
             _environment = await CoreWebView2Environment.CreateAsync(
                 browserExecutableFolder: null,
                 userDataFolder: AppPaths.WebViewProfilesDir,
@@ -131,19 +133,28 @@ public sealed class WebViewJsEngine : IAsyncDisposable
         CancellationToken ct = default)
     {
         if (_disposed || _suspended) throw new SourceError("CANCELLED", "应用正在关闭");
-        await EvictIdleOrOverflowAsync();
-
-        var env = await EnsureEnvironmentAsync();
-        var runtimeJs = await GetRuntimeCodeAsync(ct);
-
-        if (!_pool.TryGetValue(sourceKey, out var runtime))
+        // A feed and its dependent filters share one JS context. Do not initialize
+        // competing runtimes or evict a slow in-flight search from another site.
+        var gate = _calls.GetOrAdd(sourceKey, _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync(ct);
+        try
         {
-            runtime = new IsolatedSourceRuntime(sourceKey, sandboxed: false, env, runtimeJs, _http, _cookies, _onPersist);
-            await runtime.LoadAndSetupAsync(scriptCode, initialState, hostWindowHandle, ct);
-            _pool[sourceKey] = runtime;
-        }
+            if (_disposed || _suspended) throw new SourceError("CANCELLED", "应用正在关闭");
+            await EvictIdleOrOverflowAsync(sourceKey);
 
-        return await runtime.InvokeMethodAsync(method, args, ct);
+            var env = await EnsureEnvironmentAsync();
+            var runtimeJs = await GetRuntimeCodeAsync(ct);
+
+            if (!_pool.TryGetValue(sourceKey, out var runtime))
+            {
+                runtime = new IsolatedSourceRuntime(sourceKey, sandboxed: false, env, runtimeJs, _http, _cookies, _onPersist);
+                await runtime.LoadAndSetupAsync(scriptCode, initialState, hostWindowHandle, ct);
+                _pool[sourceKey] = runtime;
+            }
+
+            return await runtime.InvokeMethodAsync(method, args, ct);
+        }
+        finally { gate.Release(); }
     }
 
     public async Task SuspendAsync()
@@ -161,20 +172,22 @@ public sealed class WebViewJsEngine : IAsyncDisposable
             await rt.DisposeAsync();
     }
 
-    private async Task EvictIdleOrOverflowAsync()
+    private readonly ConcurrentDictionary<string, SemaphoreSlim> _calls = new(StringComparer.Ordinal);
+
+    private async Task EvictIdleOrOverflowAsync(string current)
     {
         var now = DateTimeOffset.UtcNow;
         foreach (var (k, rt) in _pool)
         {
-            if (now - rt.LastUsedUtc > IdleTimeout && _pool.TryRemove(k, out var stale))
+            if (k != current && _calls[k].CurrentCount > 0 && now - rt.LastUsedUtc > IdleTimeout && _pool.TryRemove(k, out var stale))
             {
                 await stale.DisposeAsync();
             }
         }
 
-        while (_pool.Count >= MaxPoolSize)
+        while (_pool.Count >= MaxPoolSize && !_pool.ContainsKey(current))
         {
-            var oldest = _pool.OrderBy(kv => kv.Value.LastUsedUtc).FirstOrDefault();
+            var oldest = _pool.Where(kv => _calls[kv.Key].CurrentCount > 0).OrderBy(kv => kv.Value.LastUsedUtc).FirstOrDefault();
             if (oldest.Key is null) break;
             if (_pool.TryRemove(oldest.Key, out var victim))
                 await victim.DisposeAsync();
@@ -512,6 +525,12 @@ internal sealed class IsolatedSourceRuntime : IAsyncDisposable
     {
         var domains = _manifest?.Domains ?? [];
         var mode = _manifest?.NetworkMode ?? "auto";
+        if (payload.TryGetProperty("mode", out var requested) && requested.ValueKind == JsonValueKind.String)
+        {
+            var selected = requested.GetString();
+            if (selected == "native" || (selected == "browser" && mode is "auto" or "browser"))
+                mode = selected;
+        }
         var resp = await _http.SendSourceRequestAsync(_sourceKey, domains, mode, payload, CancellationToken.None);
         return new
         {

@@ -17,6 +17,44 @@ public static partial class NativeWindowHelper
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool SetWindowDisplayAffinity(nint hWnd, uint dwAffinity);
 
+    [LibraryImport("user32.dll", EntryPoint = "CreateWindowExW", StringMarshalling = StringMarshalling.Utf16)]
+    private static partial nint CreateWindowEx(uint extended, string className, string name, uint style,
+        int x, int y, int width, int height, nint parent, nint menu, nint instance, nint param);
+
+    [LibraryImport("user32.dll")]
+    private static partial uint GetDpiForWindow(nint hwnd);
+
+    [LibraryImport("user32.dll")]
+    private static partial int MoveWindow(nint hwnd, int x, int y, int width, int height, int redraw);
+
+    [LibraryImport("user32.dll", EntryPoint = "SetWindowTextW", StringMarshalling = StringMarshalling.Utf16)]
+    public static partial int SetBanner(nint hwnd, string text);
+
+    [LibraryImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static partial nint SendMessage(nint hwnd, uint msg, nint wParam, nint lParam);
+
+    [LibraryImport("gdi32.dll")]
+    private static partial nint GetStockObject(int index);
+
+    // Sibling occupying only the header. It is never a parent of the WebView.
+    public static nint CreateBanner(nint parent, string text)
+    {
+        var bar = CreateWindowEx(0, "STATIC", text, 0x50000201, 0, 0, 1, 1, parent, 0, 0, 0);
+        if (bar != 0) SendMessage(bar, 0x0030, GetStockObject(17), 1);
+        return bar;
+    }
+
+    public static int LayoutBanner(nint banner, int width)
+    {
+        if (banner == 0) return 0;
+        var height = (int)Math.Max(38, GetDpiForWindow(banner) * 38 / 96);
+        MoveWindow(banner, 0, 0, width, height, 1);
+        return height;
+    }
+
+    public static bool ProtectBrowserWindow(nint hwnd, bool enabled) =>
+        !enabled || SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
+
     public static nint GetHwnd(Window window) => WindowNative.GetWindowHandle(window);
 
     public static AppWindow GetAppWindow(Window window)

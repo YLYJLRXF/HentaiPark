@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using Park.Engine.Security;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -130,6 +131,7 @@ public sealed class SourceManager
                 cacheDirty = true;
             }
 
+            if (manifest.RawManifest["account"] is JsonObject) _cookies.ProtectAccount(key);
             _records[key] = new InstalledSourceRecord
             {
                 Key = key,
@@ -248,13 +250,96 @@ public sealed class SourceManager
         return null;
     }
 
+    public static bool HasAccount(InstalledSourceRecord source) =>
+        source.IsBuiltIn && source.Manifest.RawManifest["account"] is JsonObject &&
+        source.Manifest.RawManifest["capabilities"]?["status"]?.GetValue<bool>() == true;
+
+    // These built-ins already check membership by reading their own pages through
+    // the same browser profile. They need no copied credentials or login submission.
+    public static bool UsesProfileStatus(InstalledSourceRecord source) =>
+        HasAccount(source) && source.Manifest.NetworkMode == "browser" &&
+        source.Key is "cycg" or "missav" or "catalog-fc2";
+
+    public async Task<JsonObject> AccountAsync(InstalledSourceRecord source, string action, JsonObject? values = null)
+    {
+        if (!HasAccount(source) || !source.Enabled || GetSource(source.Key) != source ||
+            action is not ("status" or "login" or "logout" or "browserLogin"))
+            throw new SourceError("CONFIG", "账号状态无效");
+        var manifest = source.Manifest.RawManifest;
+        var profileCheck = action == "browserLogin" && UsesProfileStatus(source);
+        if (action == "browserLogin" && !profileCheck && manifest["capabilities"]?["browserLogin"]?.GetValue<bool>() != true)
+            throw new SourceError("CONFIG", "账号状态无效");
+        if (action == "login")
+        {
+            var fields = manifest["account"]?["fields"]?.AsArray().OfType<JsonObject>().ToList();
+            if (fields is null || values is null || values.Count == 0 ||
+                values.Any(kv => !fields.Any(f => f["key"]?.ToString() == kv.Key) ||
+                    kv.Value is not JsonValue value || !value.TryGetValue<string>(out var s) || s.Length > 32768) ||
+                fields.Any(f => f["optional"]?.GetValue<bool>() != true &&
+                    string.IsNullOrWhiteSpace(values[f["key"]!.ToString()]?.ToString())))
+                throw new SourceError("CONFIG", "请填写必填项");
+        }
+        if (action != "status")
+        {
+            foreach (var k in _filterChoices.Keys.Where(k => k.Site == source.Key).ToArray()) _filterChoices.Remove(k);
+            if (!profileCheck)
+            {
+                await InvokeRawAsync(source, "account." + action, action == "login" ? [values!] : [], default);
+                await FlushStateAsync();
+            }
+        }
+        var status = await InvokeRawAsync(source, "account.status", [], default) as JsonObject;
+        if (status?["loggedIn"] is not JsonValue result || !result.TryGetValue<bool>(out var active) ||
+            (action == "logout" && active) || (action is "login" or "browserLogin" && !active))
+            throw new SourceError("LOGIN_REQUIRED", "未确认登录状态");
+        return status!;
+    }
+
+    public async Task<JsonObject> SubscriptionPostsAsync(string sourceKey, string target, string? cursor)
+    {
+        var rec = RequireSource(sourceKey);
+        if (!rec.Enabled || !rec.Manifest.Capabilities.Subscription || rec.Manifest.Capabilities.Feed ||
+            target.Length is 0 or > 512)
+            throw new SourceError("CONFIG", "订阅目标无效");
+        var options = new JsonObject();
+        if (!string.IsNullOrEmpty(cursor)) options["cursor"] = cursor;
+        return await InvokeRawAsync(rec, "subscription.posts", [target, options], default) as JsonObject
+            ?? throw new SourceError("PARSE", "详情数据无效");
+    }
+
+    // Cache only validated choices, per site and exact request. No account data in the request.
+    private readonly Dictionary<(string Site, string Request), (long Until, JsonArray Choices)> _filterChoices = new();
+
+    public async Task<JsonArray> FilterOptionsAsync(string sourceKey, string? feed, string? keyword,
+        string filter, JsonObject parents)
+    {
+        var source = RequireSource(sourceKey);
+        if (!source.Enabled) throw new SourceError("CONFIG", "站点未启用");
+        bool search = !string.IsNullOrWhiteSpace(keyword);
+        var request = new JsonObject { ["scope"] = search ? "search" : "feed",
+            ["filter"] = filter, ["values"] = parents.DeepClone() };
+        if (search) request["keyword"] = keyword;
+        else request["feed"] = feed;
+        var key = (sourceKey, request.ToJsonString());
+        var now = Environment.TickCount64;
+        foreach (var stale in _filterChoices.Where(p => p.Value.Until <= now).Select(p => p.Key).ToArray())
+            _filterChoices.Remove(stale);
+        if (_filterChoices.TryGetValue(key, out var hit)) return (JsonArray)hit.Choices.DeepClone();
+        var result = await InvokeRawAsync(source, "filterOptions", [request], default) as JsonArray
+            ?? throw new SourceError("PARSE", "动态筛选选项无效");
+        if (_filterChoices.Count >= 128) _filterChoices.Remove(_filterChoices.Keys.First());
+        if (result.Count > 0) _filterChoices[key] = (Environment.TickCount64 + 120000, (JsonArray)result.DeepClone());
+        return result;
+    }
+
     public async Task<WorkPage> FetchFeedAsync(
         string sourceKey,
         string? feedKey = null,
         int page = 1,
         string? cursor = null,
         JsonObject? options = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        JsonObject? common = null)
     {
         var rec = RequireSource(sourceKey);
         var effectiveFeed = feedKey
@@ -265,6 +350,7 @@ public sealed class SourceManager
         var req = new JsonObject { ["page"] = page };
         if (!string.IsNullOrEmpty(cursor)) req["cursor"] = cursor;
         if (options is not null) req["options"] = options.DeepClone();
+        if (common is { Count: > 0 }) req["common"] = common.DeepClone();
 
         var res = await InvokeRawAsync(rec, "feed", [effectiveFeed, req], ct);
         return ParseWorkPage(sourceKey, rec.Manifest.Type, res as JsonObject);
@@ -276,7 +362,8 @@ public sealed class SourceManager
         int page = 1,
         string? cursor = null,
         JsonObject? filters = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        JsonObject? common = null)
     {
         var rec = RequireSource(sourceKey);
         var req = new JsonObject
@@ -286,6 +373,7 @@ public sealed class SourceManager
         };
         if (!string.IsNullOrEmpty(cursor)) req["cursor"] = cursor;
         if (filters is not null) req["filters"] = filters.DeepClone();
+        if (common is { Count: > 0 }) req["common"] = common.DeepClone();
 
         var res = await InvokeRawAsync(rec, "search", [req], ct);
         return ParseWorkPage(sourceKey, rec.Manifest.Type, res as JsonObject);
@@ -626,7 +714,11 @@ public sealed class SourceManager
         if (HostWindowHandle == 0)
             throw new SourceError("CONFIG", "浏览器宿主窗口尚未就绪");
 
-        var code = await File.ReadAllTextAsync(rec.ScriptPath, Encoding.UTF8, ct);
+        var account = method.StartsWith("account.", StringComparison.Ordinal);
+        var script = await File.ReadAllBytesAsync(rec.ScriptPath, ct);
+        if (account && Convert.ToHexStringLower(SHA256.HashData(script)) != rec.ScriptSha256)
+            throw new SourceError("CONFIG", "账号状态无效");
+        var code = Encoding.UTF8.GetString(script);
         var state = new JsonObject
         {
             ["settings"] = _sourceSettings.TryGetValue(rec.Key, out var cfg) ? cfg.DeepClone() : new JsonObject(),
@@ -639,14 +731,15 @@ public sealed class SourceManager
         }
         catch (Exception ex)
         {
-            AppLog.Instance.Error(ex, site: rec.Key, action: method);
+            if (!account) AppLog.Instance.Error(ex, site: rec.Key, action: method);
             throw;
         }
     }
 
     private static WorkPage ParseWorkPage(string sourceKey, string fallbackType, JsonObject? obj)
     {
-        if (obj is null) return new WorkPage([], [], 1, null, null, false, null);
+        if (obj is null || (obj["items"] is not JsonArray && obj["sections"] is not JsonArray))
+            throw new SourceError("PARSE", "站点返回了无效结果");
 
         var items = new List<WorkItem>();
         if (obj["items"] is JsonArray arr)
@@ -769,7 +862,8 @@ public sealed class SourceManager
             var key = Path.GetFileNameWithoutExtension(fname);
             try
             {
-                var root = JsonNode.Parse(await File.ReadAllTextAsync(file, ct).ConfigureAwait(false)) as JsonObject;
+                var raw = await File.ReadAllTextAsync(file, ct).ConfigureAwait(false);
+                var root = JsonNode.Parse(LocalAccountData.Open("state/" + key, raw)) as JsonObject;
                 if (root?["settings"] is JsonObject st) _sourceSettings[key] = st;
                 if (root?["restoreCookies"] is JsonNode pending) _pendingCookies[key] = pending;
                 if (root?["store"] is JsonObject sr) _sourceStore[key] = sr;
@@ -787,7 +881,10 @@ public sealed class SourceManager
         };
         if (_pendingCookies.TryGetValue(key, out var pending)) payload["restoreCookies"] = pending.DeepClone();
         var path = Path.Combine(AppPaths.SourceStateDir, $"{key}.json");
-        return _stateWrites.RunAsync(() => AppPaths.WriteTextAtomicAsync(path, payload.ToJsonString(), ct));
+        var json = payload.ToJsonString();
+        if (GetSource(key)?.Manifest.RawManifest["account"] is JsonObject)
+            json = LocalAccountData.Seal("state/" + key, json);
+        return _stateWrites.RunAsync(() => AppPaths.WriteTextAtomicAsync(path, json, ct));
     }
 
     private static Task RecoverPendingInstallLogsAsync(CancellationToken ct)

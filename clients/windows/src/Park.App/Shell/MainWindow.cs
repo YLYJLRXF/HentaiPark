@@ -19,7 +19,14 @@ namespace Park.App.Shell;
 public sealed class MainWindow : Window
 {
     private readonly WorkItem? _standaloneWork;
-    private readonly Stack<Func<FrameworkElement>> _backStack = new();
+    // Keep a bounded number of passive lists alive. Players and other pages that
+    // dispose resources when unloaded always use their original builders.
+    private sealed record HistoryEntry(Func<FrameworkElement> Build, string Query,
+        TabViewItem? Origin, FrameworkElement? List = null);
+    private readonly List<HistoryEntry> _backStack = [];
+    private string _submittedQuery = string.Empty;
+    private bool InExtraTab => _workspaceTabs is { SelectedIndex: > 0 };
+    private bool CanGoBack => InExtraTab || _backStack.Count > 0;
     private Func<FrameworkElement>? _currentPageBuilder;
 
     private Grid _rootGrid = null!;
@@ -43,7 +50,7 @@ public sealed class MainWindow : Window
     public MainWindow(WorkItem? standaloneWork = null)
     {
         _standaloneWork = standaloneWork;
-        Title = "HentaiPark";
+        Title = "HentaiPark · WebView2 R3.5.9";
 
         if (MicaController.IsSupported())
         {
@@ -78,7 +85,8 @@ public sealed class MainWindow : Window
     private Func<FrameworkElement> DetailPage(WorkItem work)
     {
         var selectedTags = new List<string>();
-        return () => WorkDetailAndReadersViews.CreateWorkDetailView(work, this, CreateCallbacks(), selectedTags);
+        var position = new DetailPosition();
+        return () => WorkDetailAndReadersViews.CreateWorkDetailView(work, this, CreateCallbacks(), selectedTags, position);
     }
 
     private WorkNavigationCallbacks CreateCallbacks() => new(
@@ -119,20 +127,28 @@ public sealed class MainWindow : Window
         ctrlK.Invoked += (_, e) =>
         {
             e.Handled = true;
-            _globalSearchBox.Focus(FocusState.Programmatic);
+            if (_globalSearchBox.IsEnabled) _globalSearchBox.Focus(FocusState.Programmatic);
         };
         _rootGrid.KeyboardAccelerators.Add(ctrlK);
 
         var altLeft = new KeyboardAccelerator { Key = VirtualKey.Left, Modifiers = VirtualKeyModifiers.Menu };
         altLeft.Invoked += (_, e) =>
         {
-            if (_backStack.Count > 0)
+            if (CanGoBack && !_locked && (_navView?.IsEnabled ?? true))
             {
                 e.Handled = true;
                 NavigateBack();
             }
         };
         _rootGrid.KeyboardAccelerators.Add(altLeft);
+        _rootGrid.PointerPressed += (_, e) =>
+        {
+            if (!_locked && CanGoBack && e.GetCurrentPoint(_rootGrid).Properties.IsXButton1Pressed)
+            {
+                e.Handled = true;
+                NavigateBack();
+            }
+        };
 
         // 1. Custom 46epx Immersive TitleBar
         var titleBar = BuildTitleBar(c);
@@ -219,7 +235,7 @@ public sealed class MainWindow : Window
         });
         brandRow.Children.Add(new TextBlock
         {
-            Text = "HentaiPark",
+            Text = "HentaiPark · WebView2 R3.5.9",
             FontFamily = ParkTheme.SerifFont,
             FontSize = 16,
             FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
@@ -242,6 +258,10 @@ public sealed class MainWindow : Window
             QueryIcon = new SymbolIcon(Symbol.Find),
             VerticalAlignment = VerticalAlignment.Center,
         };
+        _globalSearchBox.TextChanged += (_, _) =>
+        {
+            if (_globalSearchBox.Text.Length == 0) _submittedQuery = "";
+        };
         _globalSearchBox.QuerySubmitted += (_, args) =>
         {
             var q = args.QueryText?.Trim() ?? string.Empty;
@@ -256,6 +276,7 @@ public sealed class MainWindow : Window
             }
 
             NavigatePrimary(() => DiscoverAndSearchViews.CreateAggregateSearchView(q, CreateCallbacks()));
+            _submittedQuery = q;
         };
         centerTools.Children.Add(_globalSearchBox);
 
@@ -378,6 +399,7 @@ public sealed class MainWindow : Window
             HorizontalAlignment = HorizontalAlignment.Stretch,
             Background = ParkTheme.Brush(c.Workspace),
         };
+        _workspaceTabs.SelectionChanged += (_, _) => UpdateBackButtonState();
         _workspaceTabs.TabCloseRequested += (_, e) =>
         {
             if (_workspaceTabs.TabItems.IndexOf(e.Tab) > 0)
@@ -429,7 +451,15 @@ public sealed class MainWindow : Window
     {
         if (recordHistory && _currentPageBuilder is not null)
         {
-            _backStack.Push(_currentPageBuilder);
+            var page = _primaryStageHost.Child as FrameworkElement;
+            var list = page?.Tag as BrowseMemory;
+            list?.Capture();
+            _backStack.Add(new HistoryEntry(_currentPageBuilder, _submittedQuery,
+                InExtraTab ? _workspaceTabs.SelectedItem as TabViewItem : null, list == null ? null : page));
+            int retained = 0;
+            for (int i = _backStack.Count - 1; i >= 0; --i)
+                if (_backStack[i].List != null && ++retained > 5)
+                    _backStack[i] = _backStack[i] with { List = null };
         }
         _currentPageBuilder = pageBuilder;
         _primaryStageHost.Child = pageBuilder();
@@ -440,18 +470,28 @@ public sealed class MainWindow : Window
 
     private void NavigateBack()
     {
+        if (InExtraTab)
+        {
+            _workspaceTabs.SelectedIndex = 0;
+            return;
+        }
         if (_backStack.Count == 0) return;
-        var prev = _backStack.Pop();
-        _currentPageBuilder = prev;
-        _primaryStageHost.Child = prev();
+        var prev = _backStack[^1];
+        _backStack.RemoveAt(_backStack.Count - 1);
+        _currentPageBuilder = prev.Build;
+        _submittedQuery = _globalSearchBox.Text = prev.Query;
+        var page = prev.List ?? prev.Build();
+        _primaryStageHost.Child = page;
+        if (prev.Origin != null && _workspaceTabs.TabItems.Contains(prev.Origin))
+            _workspaceTabs.SelectedItem = prev.Origin;
         UpdateBackButtonState();
     }
 
     private void UpdateBackButtonState()
     {
         if (_backButton is null) return;
-        _backButton.IsEnabled = _backStack.Count > 0;
-        _backButton.Opacity = _backStack.Count > 0 ? 1.0 : 0.4;
+        _backButton.IsEnabled = CanGoBack;
+        _backButton.Opacity = CanGoBack ? 1.0 : 0.4;
     }
 
     private void SelectPrimarySection(string section, string? domainFilter)
@@ -459,6 +499,7 @@ public sealed class MainWindow : Window
         _activeSection = section;
         _selectedDomainFilter = domainFilter;
         _backStack.Clear();
+        _globalSearchBox.Text = _submittedQuery = string.Empty;
 
         Func<FrameworkElement> builder = section switch
         {
@@ -470,7 +511,7 @@ public sealed class MainWindow : Window
                 onOpenRankings: () => NavigatePrimary(() => DiscoverAndSearchViews.CreateRankingsView(CreateCallbacks())),
                 onOpenReverseSearch: () => NavigatePrimary(() => DiscoverAndSearchViews.CreateReverseSearchView(CreateCallbacks()))),
             "library" => () => LibraryAndSettingsViews.CreateLibraryView(CreateCallbacks()),
-            "downloads" => () => LibraryAndSettingsViews.CreateDownloadsView(CreateCallbacks()),
+            "downloads" => () => LibraryAndSettingsViews.CreateDownloadsView(this),
             "subscriptions" => () => LibraryAndSettingsViews.CreateSubscriptionsView(CreateCallbacks()),
             "sources" => () => LibraryAndSettingsViews.CreateSourceManageView(
                 src => NavigatePrimary(() => DiscoverAndSearchViews.CreateSourceBrowseView(src.Key, null, CreateCallbacks()))),
@@ -547,16 +588,33 @@ public sealed class MainWindow : Window
             TextWrapping = TextWrapping.Wrap,
         });
 
-        var confirmBtn = ParkKit.PrimaryButton(L.Tr("我已满 18 周岁并进入"), "\uE73E", () =>
+        void ShowNetwork()
         {
-            AppSettings.Instance.AdultConfirmed = true;
-            AppSettings.Instance.Onboarded = true;
-            RefreshOverlaysVisibility();
-        });
-        confirmBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
-        card.Children.Add(confirmBtn);
+            card.Children.Clear();
+            steps.Children.Clear();
+            steps.Children.Add(new Border { Width = 10, Height = 6, CornerRadius = new CornerRadius(3), Background = ParkTheme.Brush(c.ContainerHighest) });
+            steps.Children.Add(new Border { Width = 28, Height = 6, CornerRadius = new CornerRadius(3), Background = ParkTheme.Brush(c.Primary) });
+            card.Children.Add(steps);
+            card.Children.Add(ParkKit.SerifHeader(L.Tr("网络设置")));
+            card.Children.Add(ConnectionPanel.Create(RefreshOverlaysVisibility, setup: true));
+        }
 
-        overlay.Children.Add(card);
+        if (AppSettings.Instance.AdultConfirmed && !AppSettings.Instance.Onboarded)
+            ShowNetwork();
+        else
+        {
+            var confirmBtn = ParkKit.PrimaryButton(L.Tr("我已满 18 周岁并继续"), "\uE73E", () =>
+            {
+                AppSettings.Instance.AdultConfirmed = true;
+                ShowNetwork();
+            });
+            confirmBtn.HorizontalAlignment = HorizontalAlignment.Stretch;
+            card.Children.Add(confirmBtn);
+        }
+
+        overlay.Children.Add(new ScrollViewer { Content = card, Padding = new Thickness(16),
+            VerticalContentAlignment = VerticalAlignment.Center, HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
         return overlay;
     }
 
@@ -638,6 +696,7 @@ public sealed class MainWindow : Window
     {
         if (_onboardingOverlay is null) return;
         var needsOnboarding = !AppSettings.Instance.AdultConfirmed || !AppSettings.Instance.Onboarded;
+        _navView.IsEnabled = _globalSearchBox.IsEnabled = !needsOnboarding && !_locked;
         _onboardingOverlay.Visibility = needsOnboarding ? Visibility.Visible : Visibility.Collapsed;
         _lockOverlay.Visibility = (!needsOnboarding && _locked) ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -658,6 +717,10 @@ public sealed class MainWindow : Window
         {
             if (_incognitoPill is not null)
                 _incognitoPill.Visibility = AppSettings.Instance.Incognito ? Visibility.Visible : Visibility.Collapsed;
+
+            if (key is "blockedTags" or "blockedWorks" or "blockedAuthors" or "blockedTagAliases" or "blockPresets" or "blurCovers" or "incognito")
+                for (int i = 0; i < _backStack.Count; i++)
+                    _backStack[i] = _backStack[i] with { List = null };
 
             if (key is "secureScreen" or "appLock")
                 ApplySecurityAndTheme();

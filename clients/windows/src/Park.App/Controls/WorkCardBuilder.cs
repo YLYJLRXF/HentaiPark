@@ -13,6 +13,7 @@ using Park.Core.Localization;
 using Park.Core.Models;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage.Streams;
+using Windows.Graphics.Imaging;
 using Windows.System;
 using Windows.UI.Core;
 
@@ -27,8 +28,9 @@ public sealed record WorkNavigationCallbacks(
 
 public static class WorkCardBuilder
 {
-    public static FrameworkElement CreateCard(WorkItem item, WorkNavigationCallbacks callbacks, double width = 186)
+    public static FrameworkElement CreateCard(WorkItem item, WorkNavigationCallbacks callbacks, double width = 0)
     {
+        if (width <= 0) width = AppSettings.Instance.ThumbnailWidth;
         var c = ParkTheme.Current;
         var srcManifest = AppHost.Instance.Sources.GetSource(item.Source)?.Manifest;
         var isLive = srcManifest?.Category == "live";
@@ -63,7 +65,10 @@ public static class WorkCardBuilder
 
         if (!string.IsNullOrEmpty(item.Cover))
         {
-            _ = LoadCoverIntoImageAsync(srcManifest, item.Cover, img, placeholderIcon);
+            var large = width >= 260 && !AppSettings.Instance.DataSavingMode
+                && item.RawJson["coverLarge"] is System.Text.Json.Nodes.JsonValue value
+                && value.TryGetValue<string>(out var url) ? url : null;
+            _ = LoadCardCoverAsync(img, placeholderIcon, srcManifest, item.Cover, large);
         }
 
         // Single badge layer on cover per ANDROID.md / WINDOWS.md (omitted on live cards)
@@ -290,11 +295,30 @@ public static class WorkCardBuilder
         return rowCard;
     }
 
-    public static async Task LoadCoverIntoImageAsync(SourceManifest? source, string url, Image targetImage, UIElement? placeholderToHide = null)
+    private static async Task LoadCardCoverAsync(Image img, UIElement placeholder, SourceManifest? source, string cover, string? large)
+    {
+        if (!string.IsNullOrEmpty(large) && large != cover && Uri.TryCreate(large, UriKind.Absolute, out var high)
+            && Uri.TryCreate(cover, UriKind.Absolute, out var normal) && high.Host == normal.Host)
+        {
+            await LoadCoverIntoImageAsync(source, large, img, placeholder);
+            if (img.Source != null) return;
+        }
+        await LoadCoverIntoImageAsync(source, cover, img, placeholder);
+    }
+
+    public static async Task LoadCoverIntoImageAsync(SourceManifest? source, string url, Image targetImage, UIElement? placeholderToHide = null, bool copyable = false)
+    {
+        Task<byte[]> Read() => AppHost.Instance.Images.FetchImageBytesAsync(source, url);
+        if (copyable)
+            EnableImageCopy(targetImage, Read);
+        await LoadImageAsync(targetImage, Read, placeholderToHide);
+    }
+
+    public static async Task LoadImageAsync(Image targetImage, Func<Task<byte[]>> read, UIElement? placeholderToHide = null)
     {
         try
         {
-            var bytes = await AppHost.Instance.Images.FetchImageBytesAsync(source, url);
+            var bytes = await read();
             using var stream = new InMemoryRandomAccessStream();
             await stream.WriteAsync(bytes.AsBuffer());
             stream.Seek(0);
@@ -309,6 +333,54 @@ public static class WorkCardBuilder
         {
             // Keep clean semantic icon placeholder on failure
         }
+    }
+
+    public static void EnableImageCopy(Image image, Func<Task<byte[]>> read)
+    {
+        var menu = new MenuFlyout();
+        AddCopy(menu, image, read);
+        image.ContextFlyout = menu;
+    }
+
+    private static void AddCopy(MenuFlyout menu, FrameworkElement anchor, Func<Task<byte[]>> read)
+    {
+        var item = new MenuFlyoutItem { Text = L.Tr("复制图片"), Icon = new FontIcon { Glyph = "\uE8C8" } };
+        item.Click += async (_, _) => await CopyImageAsync(anchor, read);
+        menu.Items.Add(item);
+    }
+
+    public static async Task CopyImageAsync(FrameworkElement anchor, Func<Task<byte[]>> read)
+    {
+        string message;
+        try
+        {
+            var bytes = await read();
+            using var input = new InMemoryRandomAccessStream();
+            await input.WriteAsync(bytes.AsBuffer());
+            input.Seek(0);
+            var decoder = await BitmapDecoder.CreateAsync(input);
+            if ((ulong)decoder.PixelWidth * decoder.PixelHeight > 64000000) throw new InvalidDataException();
+            using var bitmap = await decoder.GetSoftwareBitmapAsync(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Premultiplied,
+                new BitmapTransform(), ExifOrientationMode.RespectExifOrientation, ColorManagementMode.ColorManageToSRgb);
+            using var png = new InMemoryRandomAccessStream();
+            var encoder = await BitmapEncoder.CreateAsync(BitmapEncoder.PngEncoderId, png);
+            encoder.SetSoftwareBitmap(bitmap);
+            await encoder.FlushAsync();
+            png.Seek(0);
+            if (!anchor.IsLoaded) return;
+            var package = new DataPackage();
+            package.SetBitmap(RandomAccessStreamReference.CreateFromStream(png));
+            if (!Clipboard.SetContentWithOptions(package, new ClipboardContentOptions { IsAllowedInHistory = false, IsRoamable = false }))
+                throw new IOException();
+            Clipboard.Flush();
+            message = L.Tr("已复制");
+        }
+        catch { message = L.Tr("复制失败，请重试"); }
+        if (!anchor.IsLoaded) return;
+        var tip = new Flyout { Content = new TextBlock { Text = message }, ShowMode = Microsoft.UI.Xaml.Controls.Primitives.FlyoutShowMode.Transient };
+        tip.ShowAt(anchor);
+        await Task.Delay(1200);
+        tip.Hide();
     }
 
     private static MenuFlyout BuildContextMenu(WorkItem item, WorkNavigationCallbacks callbacks)
@@ -357,6 +429,17 @@ public static class WorkCardBuilder
             Clipboard.SetContent(pkg);
         };
         menu.Items.Add(copyId);
+        if (!string.IsNullOrEmpty(item.Cover))
+        {
+            var copyCover = new MenuFlyoutItem { Text = L.Tr("复制图片") };
+            copyCover.Click += async (_, _) =>
+            {
+                if (menu.Target is FrameworkElement anchor)
+                    await CopyImageAsync(anchor, () => AppHost.Instance.Images.FetchImageBytesAsync(
+                        AppHost.Instance.Sources.GetSource(item.Source)?.Manifest, item.Cover));
+            };
+            menu.Items.Add(copyCover);
+        }
 
         return menu;
     }

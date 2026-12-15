@@ -36,7 +36,7 @@ public sealed class AppSettings
             [SettingsDomain.Appearance] =
             [
                 "themeMode", "seedColor", "useSystemAccent", "language", "refreshRate",
-                "gridColumns", "albumColumns", "albumCollapsed", "desktopScale",
+                "gridColumns", "thumbnailWidth", "albumColumns", "albumCollapsed", "desktopScale",
                 "domainOrder", "homeCategories", "homeDimension", "homeMedia",
                 "homeSources", "homeExpandedDomains", "homeHiddenSources",
             ],
@@ -60,7 +60,7 @@ public sealed class AppSettings
             [SettingsDomain.Video] = ["danmakuArea", "voiceBackgroundPlayback"],
             [SettingsDomain.Network] =
             [
-                "dataSavingMode", "proxy", "imageConcurrency", "cacheLimitMb",
+                "dataSavingMode", "proxy", "useSystemProxy", "imageConcurrency", "cacheLimitMb",
                 "downloadConcurrency", "downloadSiteConcurrency", "downloadTaskConcurrency",
                 "downloadWifiOnly", "downloadDirectory", "pdfPagesPerFile",
             ],
@@ -196,6 +196,12 @@ public sealed class AppSettings
         set => Set("language", value);
     }
 
+    public int ThumbnailWidth
+    {
+        get => GetInt32("thumbnailWidth", 186) switch { 140 => 140, 260 => 260, 340 => 340, _ => 186 };
+        set => Set("thumbnailWidth", value);
+    }
+
     public int GridColumns
     {
         get => Math.Clamp(GetInt32("gridColumns", 0), 0, 10);
@@ -268,10 +274,29 @@ public sealed class AppSettings
         set => Set("novelTwoColumn", value);
     }
 
-    public string Proxy
+    public string Proxy => GetString("proxy", string.Empty);
+
+    // Do not change the route of an existing direct or manually configured installation.
+    public bool UseSystemProxy => GetBool("useSystemProxy", !Onboarded && Proxy.Length == 0);
+
+    public string ActiveProxy
     {
-        get => GetString("proxy", string.Empty);
-        set => Set("proxy", value.Trim());
+        get { lock (_lock) return UseSystemProxy ? "system" : Proxy; }
+    }
+
+    public async Task SaveConnectionAsync(bool system, string address, bool finishSetup)
+    {
+        Task write;
+        lock (_lock)
+        {
+            if (finishSetup && !AdultConfirmed) throw new InvalidOperationException();
+            if (!system) _values["proxy"] = address;
+            _values["useSystemProxy"] = system;
+            if (finishSetup) _values["onboarded"] = true;
+            write = QueueWriteLocked();
+        }
+        await write.ConfigureAwait(false);
+        Changed?.Invoke(SettingsDomain.Network, "useSystemProxy");
     }
 
     public bool DataSavingMode
@@ -424,17 +449,21 @@ public sealed class AppSettings
         }
     }
 
-    public async Task FlushAsync(CancellationToken ct = default)
+    public Task FlushAsync(CancellationToken ct = default)
     {
-        Task pending;
-        JsonObject snapshot;
-        lock (_lock)
-        {
-            pending = _pendingWrite;
-            snapshot = (JsonObject)_values.DeepClone();
-        }
-        await pending.ConfigureAwait(false);
-        await AppPaths.WriteTextAtomicAsync(AppPaths.SettingsFile, snapshot.ToJsonString(new JsonSerializerOptions { WriteIndented = true }), ct).ConfigureAwait(false);
+        lock (_lock) return QueueWriteLocked(ct);
+    }
+
+    // Explicit saves and background writes share one ordered queue, so an older
+    // snapshot cannot overwrite newer settings while a connection is being saved.
+    private Task QueueWriteLocked(CancellationToken ct = default)
+    {
+        var snapshot = (JsonObject)_values.DeepClone();
+        var write = _pendingWrite.ContinueWith(_ => AppPaths.WriteTextAtomicAsync(
+            AppPaths.SettingsFile, snapshot.ToJsonString(new JsonSerializerOptions { WriteIndented = true }), ct),
+            CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default).Unwrap();
+        _pendingWrite = write.ContinueWith(t => { _ = t.Exception; }, TaskScheduler.Default);
+        return write;
     }
 
     public static SettingsDomain? DomainOf(string key)
@@ -506,26 +535,12 @@ public sealed class AppSettings
     private void SetNode(string key, JsonNode? node)
     {
         SettingsDomain domain;
-        JsonObject snapshot;
         lock (_lock)
         {
             if (JsonNode.DeepEquals(_values[key], node)) return;
             _values[key] = node;
             domain = DomainOf(key) ?? SettingsDomain.Maintenance;
-            snapshot = (JsonObject)_values.DeepClone();
-            _pendingWrite = _pendingWrite.ContinueWith(async _ =>
-            {
-                try
-                {
-                    await AppPaths.WriteTextAtomicAsync(
-                        AppPaths.SettingsFile,
-                        snapshot.ToJsonString(new JsonSerializerOptions { WriteIndented = true })).ConfigureAwait(false);
-                }
-                catch
-                {
-                    // Retained in memory; explicit FlushAsync surfaces failures.
-                }
-            }).Unwrap();
+            _ = QueueWriteLocked();
         }
         Changed?.Invoke(domain, key);
     }

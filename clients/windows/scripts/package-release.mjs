@@ -133,8 +133,17 @@ if (command === 'metadata') {
 } else if (command === 'package') {
   const arch = process.argv[3];
   const flags = new Set(process.argv.slice(4));
+  const localEdition = flags.has('--local-r3');
+  const bootstrapper = process.env.WEBVIEW2_BOOTSTRAPPER;
+  if (localEdition && !flags.has('--skip-installer')) {
+    if (!bootstrapper || !existsSync(bootstrapper)) throw new Error('需要 Microsoft Edge WebView2 安装引导程序');
+    run('powershell', ['-NoProfile', '-NonInteractive', '-Command',
+      "$ErrorActionPreference='Stop'; $s = Get-AuthenticodeSignature -LiteralPath $env:WEBVIEW2_BOOTSTRAPPER; if ($s.Status -ne 'Valid' -or $s.SignerCertificate.GetNameInfo('SimpleName',$false) -ne 'Microsoft Corporation') { exit 1 }"],
+      // Windows PowerShell 5 cannot load PowerShell 7's Security module.
+      { env: Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toLowerCase() !== 'psmodulepath')) });
+  }
   if (arch !== 'x64' && arch !== 'arm64') {
-    throw new Error('用法: package <x64|arm64> [--skip-installer] [--single-node]');
+    throw new Error('用法: package <x64|arm64> [--skip-installer] [--single-node] [--local-r3] [--no-restore]');
   }
 
   const distDir = resolve(repoRoot, 'test/distribution');
@@ -163,6 +172,10 @@ if (command === 'metadata') {
       '-o',
       publishDir,
     ];
+    if (localEdition) {
+      publishArgs.push('-p:Platform=' + (arch === 'arm64' ? 'ARM64' : 'x64'), '-p:DebugType=None', '-p:DebugSymbols=false');
+    }
+    if (flags.has('--no-restore')) publishArgs.push('--no-restore');
     if (flags.has('--single-node')) {
       publishArgs.push('-m:1', '-nr:false');
     }
@@ -186,10 +199,19 @@ if (command === 'metadata') {
     }
     cpSync(syncedAssets, join(publishDir, 'assets'), { recursive: true });
 
+    if (localEdition) {
+      writeFileSync(join(publishDir, 'r3.flag'), '', 'utf8');
+      for (const file of readdirSync(publishDir, { recursive: true })) {
+        const path = file.replaceAll('\\', '/');
+        if (/(^|\/)(data|cache|logs|cookies|secrets|source_state|webview_profiles|backups|downloads|\.git)(\/|$)/i.test(path) ||
+            /(^|\/)(settings\.json|portable\.flag|run\.txt|\.env[^/]*)$|\.(?:pdb|pfx|p12|key|pem|dmp|har|log|jsonl|db|sqlite3?|bak)$/i.test(path))
+          throw new Error('拒绝打包本地数据或调试文件 ' + path);
+      }
+    }
     signBinary(signing, exePath);
 
     const suffix = signing ? '' : '-unsigned';
-    const basePrefix = `HentaiPark-${appVersion}-${buildNumber}-windows-${arch}`;
+    const basePrefix = localEdition ? `HentaiPark-R3.5.9-windows-${arch}` : `HentaiPark-${appVersion}-${buildNumber}-windows-${arch}`;
     const generatedFiles = [];
 
     // 1. Portable ZIP (includes portable.flag so data stays self-contained in ./data)
@@ -208,6 +230,7 @@ if (command === 'metadata') {
       const setupBaseName = `${basePrefix}-setup${suffix}`;
       const issPath = join(windowsRoot, 'installer/HentaiPark.iss');
       run(iscc, [
+        ...(localEdition ? ['/DR3Edition', '/DWebViewBootstrapper=' + resolve(bootstrapper)] : []),
         `/DAppVersion=${appVersion}`,
         `/DAppArch=${arch}`,
         `/DSourceDir=${publishDir}`,

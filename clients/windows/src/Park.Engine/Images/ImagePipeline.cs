@@ -103,24 +103,8 @@ public sealed class ImagePipeline
         throw new SourceError("PARSE", "响应不是有效的图片格式");
     }
 
-    public static bool IsSupportedImageMagic(ReadOnlySpan<byte> bytes)
-    {
-        if (bytes.Length < 12) return false;
-        // PNG: 89 50 4E 47 0D 0A 1A 0A
-        if (bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47) return true;
-        // JPEG: FF D8 FF
-        if (bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF) return true;
-        // GIF: GIF87a / GIF89a
-        if (bytes[0] == (byte)'G' && bytes[1] == (byte)'I' && bytes[2] == (byte)'F' && bytes[3] == (byte)'8') return true;
-        // WebP: RIFF....WEBP
-        if (bytes[0] == (byte)'R' && bytes[1] == (byte)'I' && bytes[2] == (byte)'F' && bytes[3] == (byte)'F' &&
-            bytes[8] == (byte)'W' && bytes[9] == (byte)'E' && bytes[10] == (byte)'B' && bytes[11] == (byte)'P') return true;
-        // BMP: BM
-        if (bytes[0] == (byte)'B' && bytes[1] == (byte)'M') return true;
-        // AVIF / HEIF: ....ftyp
-        if (bytes[4] == (byte)'f' && bytes[5] == (byte)'t' && bytes[6] == (byte)'y' && bytes[7] == (byte)'p') return true;
-        return false;
-    }
+    public static bool IsSupportedImageMagic(ReadOnlySpan<byte> bytes) =>
+        DownloadImage.Extension(bytes) is not null;
 
     /// <summary>
     /// Unscrambles BGRA8 pixel buffer vertically sliced into N reversed horizontal strips (e.g. JMComic unscramble-strips).

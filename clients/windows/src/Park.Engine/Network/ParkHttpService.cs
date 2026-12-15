@@ -30,6 +30,31 @@ public sealed class ParkHttpService : IDisposable
         "User-Agent", "Accept", "Accept-Language", "Accept-Encoding", "Range", "Cache-Control", "Pragma",
     };
 
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<(string Site, string Host), DateTimeOffset> _cooldowns = new();
+
+    internal static DateTimeOffset RetryAt(string? header, DateTimeOffset now)
+    {
+        if (RetryConditionHeaderValue.TryParse(header, out var parsed))
+        {
+            if (parsed.Date is { } date && date > now) return date;
+            if (parsed.Delta is { } delta && delta > TimeSpan.Zero) return now.Add(delta);
+        }
+        // Local pause when the server does not specify when to retry.
+        return now.AddSeconds(60);
+    }
+
+    private static SourceError Limited(DateTimeOffset until) => new("HTTP", "请求过于频繁，请稍后重试",
+        new Dictionary<string, string> { ["retryAt"] = until.ToUnixTimeSeconds().ToString() }, status: 429);
+
+    private ParkHttpResponse CheckRate(string site, Uri target, ParkHttpResponse response)
+    {
+        if (response.Status != 429) return response;
+        var until = RetryAt(response.Headers.GetValueOrDefault("retry-after"), DateTimeOffset.UtcNow);
+        var effective = _cooldowns.AddOrUpdate((site, target.IdnHost), until, (_, old) => old > until ? old : until);
+        // Do not make an immediate second request through the JS browser fallback.
+        throw Limited(effective);
+    }
+
     private readonly SourceCookieStore _cookies;
     private readonly Lock _poolLock = new();
     private string _currentProxy = string.Empty;
@@ -38,11 +63,28 @@ public sealed class ParkHttpService : IDisposable
     public string DefaultUserAgent { get; set; } =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36";
 
-    public Func<string, Uri, IReadOnlyList<string>, CancellationToken, Task<ParkHttpResponse?>>? BrowserFallbackHandler { get; set; }
+    public Func<string, Uri, int, CancellationToken, bool, Task<ParkHttpResponse>>? BrowserGet { get; set; }
 
     public ParkHttpService(SourceCookieStore cookies)
     {
         _cookies = cookies;
+    }
+
+    // A normal navigation supplies its own browser identity and referrer policy.
+    // Only the generic UA and a same-origin root referrer are redundant hints.
+    // Do not drop authentication, custom API headers or path-specific referrers.
+    internal static bool CanNavigateWithHeaders(Uri url, IReadOnlyDictionary<string, string> headers)
+    {
+        foreach (var (name, value) in headers)
+        {
+            if (name.Equals("Accept", StringComparison.OrdinalIgnoreCase) && value == "application/json") continue;
+            if (name.Equals("User-Agent", StringComparison.OrdinalIgnoreCase) &&
+                value == "Mozilla/5.0") continue;
+            if (name.Equals("Referer", StringComparison.OrdinalIgnoreCase) &&
+                value.Equals(url.GetLeftPart(UriPartial.Authority) + "/", StringComparison.OrdinalIgnoreCase)) continue;
+            return false;
+        }
+        return true;
     }
 
     public async Task<ParkHttpResponse> SendSourceRequestAsync(
@@ -60,6 +102,8 @@ public sealed class ParkHttpService : IDisposable
             throw new SourceError("CONFIG", "无效的请求地址");
         }
 
+        if (_cooldowns.TryGetValue((partition, targetUri.IdnHost), out var limit) && limit > DateTimeOffset.UtcNow)
+            throw Limited(limit);
         var methodStr = (options.TryGetProperty("method", out var mEl) ? mEl.GetString() : "GET")?.ToUpperInvariant() ?? "GET";
         var followRedirects = !options.TryGetProperty("followRedirects", out var frEl) || frEl.ValueKind != JsonValueKind.False;
         var responseType = options.TryGetProperty("responseType", out var rtEl) ? rtEl.GetString() ?? "text" : "text";
@@ -92,6 +136,16 @@ public sealed class ParkHttpService : IDisposable
         }
 
         var (bodyBytes, contentType) = BuildRequestBody(options);
+        // The shared runtime already resolves auto to native, then browser on eligible failures.
+        // Never convert writes, pinned requests or authenticated/custom-header calls into navigations.
+        if (networkMode == "browser" && BrowserGet is not null && methodStr == "GET" &&
+            bodyBytes is null && followRedirects && pinnedConnectIp is null &&
+            CanNavigateWithHeaders(targetUri, customHeaders) && responseType == "text" &&
+            targetUri.Scheme == "https" && targetUri.Port == 443 &&
+            PublicAddressValidator.HostInDomains(targetUri.IdnHost, declaredDomains))
+        {
+            return CheckRate(partition, targetUri, await BrowserGet(partition, targetUri, timeoutMs, ct, customHeaders.GetValueOrDefault("Accept") == "application/json"));
+        }
         var isSafeRetryable = (methodStr is "GET" or "HEAD" && bodyBytes is null) ||
                               (methodStr == "POST" && readOnlyPost && bodyBytes is not null && !options.TryGetProperty("bodyBase64", out _) && !options.TryGetProperty("multipart", out _));
 
@@ -112,22 +166,7 @@ public sealed class ParkHttpService : IDisposable
                     continue;
                 }
 
-                // Auto browser fallback on Cloudflare / 403 / 429 for HTTPS same-domain bodyless GET/HEAD
-                if (networkMode == "auto" &&
-                    followRedirects &&
-                    pinnedConnectIp is null &&
-                    methodStr is "GET" or "HEAD" &&
-                    bodyBytes is null &&
-                    targetUri.Scheme == Uri.UriSchemeHttps &&
-                    PublicAddressValidator.HostInDomains(targetUri.Host, declaredDomains) &&
-                    (res.Status is 403 or 429 || LooksLikeCloudflareChallenge(res)) &&
-                    BrowserFallbackHandler is not null)
-                {
-                    var fallback = await BrowserFallbackHandler(partition, targetUri, declaredDomains, ct).ConfigureAwait(false);
-                    if (fallback is not null) return fallback;
-                }
-
-                return res;
+                return CheckRate(partition, targetUri, res);
             }
             catch (SourceError se) when (isSafeRetryable && attempt < maxAttempts && IsTransientReason(se))
             {
@@ -174,7 +213,7 @@ public sealed class ParkHttpService : IDisposable
             {
                 var usePinned = hop == 0 && connectAddress is not null;
                 var invoker = usePinned
-                    ? (oneShotInvoker = CreateInvoker(AppSettings.Instance.Proxy, connectAddress))
+                    ? (oneShotInvoker = CreateInvoker(AppSettings.Instance.ActiveProxy, connectAddress))
                     : GetOrCreateSharedInvoker();
 
                 using var req = new HttpRequestMessage(new HttpMethod(currentMethod), currentUri);
@@ -329,7 +368,9 @@ public sealed class ParkHttpService : IDisposable
                 throw new SourceError("BLOCKED", "重定向地址不被允许");
             var invoker = GetOrCreateSharedInvoker();
             using var req = new HttpRequestMessage(HttpMethod.Get, currentUri);
-            req.Headers.TryAddWithoutValidation("User-Agent", DefaultUserAgent);
+            // A source-supplied UA must replace the default, not be concatenated with it.
+            if (!currentHeaders.ContainsKey("User-Agent"))
+                req.Headers.TryAddWithoutValidation("User-Agent", DefaultUserAgent);
             foreach (var (k, v) in currentHeaders)
                 req.Headers.TryAddWithoutValidation(k, v);
 
@@ -362,7 +403,7 @@ public sealed class ParkHttpService : IDisposable
 
     private HttpMessageInvoker GetOrCreateSharedInvoker()
     {
-        var proxy = AppSettings.Instance.Proxy;
+        var proxy = AppSettings.Instance.ActiveProxy;
         lock (_poolLock)
         {
             if (_defaultInvoker is not null && string.Equals(_currentProxy, proxy, StringComparison.Ordinal))
@@ -377,6 +418,29 @@ public sealed class ParkHttpService : IDisposable
             }
             return _defaultInvoker;
         }
+    }
+
+    public static string ProxyAddress(string value)
+    {
+        value = value.Trim();
+        if (System.Text.RegularExpressions.Regex.IsMatch(value, @"\A[0-9]{1,5}\z"))
+            value = "127.0.0.1:" + value;
+        var raw = value.Contains("://", StringComparison.Ordinal) ? value : $"http://{value}";
+        if (!Uri.TryCreate(raw, UriKind.Absolute, out var uri) || uri.Scheme != "http" ||
+            uri.UserInfo.Length != 0 || uri.AbsolutePath != "/" || uri.Query.Length != 0 ||
+            uri.Fragment.Length != 0 || uri.Port <= 0 || !System.Text.RegularExpressions.Regex.IsMatch(
+                raw, @"\Ahttp://(?:\[[0-9a-fA-F:.]+\]|[A-Za-z0-9._-]+):[0-9]{1,5}/?\z",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant))
+            throw new SourceError("CONFIG", "代理地址格式无效，请填写主机:端口");
+        return $"http://{uri.Host}:{uri.Port}";
+    }
+
+    public static async Task<int> TestProxyAsync(string proxy, CancellationToken ct)
+    {
+        using var invoker = CreateInvoker(proxy, null);
+        using var req = new HttpRequestMessage(HttpMethod.Head, "https://www.microsoft.com/");
+        using var response = await invoker.SendAsync(req, ct);
+        return (int)response.StatusCode;
     }
 
     private static HttpMessageInvoker CreateInvoker(string proxyRaw, IPAddress? pinnedIp)
@@ -396,9 +460,14 @@ public sealed class ParkHttpService : IDisposable
             },
         };
 
-        if (hasProxy)
+        if (proxyRaw == "system")
         {
-            var normalized = proxyRaw.Contains("://", StringComparison.Ordinal) ? proxyRaw : $"http://{proxyRaw}";
+            handler.UseProxy = true;
+            handler.Proxy = WebRequest.GetSystemWebProxy();
+        }
+        else if (hasProxy)
+        {
+            var normalized = ProxyAddress(proxyRaw);
             handler.Proxy = new WebProxy(normalized);
             handler.UseProxy = true;
         }
@@ -526,12 +595,6 @@ public sealed class ParkHttpService : IDisposable
         }
         return Encoding.UTF8.GetString(bytes);
     }
-
-    private static bool LooksLikeCloudflareChallenge(ParkHttpResponse res) =>
-        res.Status is 403 or 503 &&
-        (res.Headers.ContainsKey("cf-mitigated") ||
-         res.Body.Contains("challenges.cloudflare.com", StringComparison.OrdinalIgnoreCase) ||
-         res.Body.Contains("__cf_chl_opt", StringComparison.OrdinalIgnoreCase));
 
     private static bool IsTransientReason(SourceError err) =>
         err.Diagnostics.TryGetValue("reason", out var r) &&
