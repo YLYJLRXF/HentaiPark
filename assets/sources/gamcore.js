@@ -2,9 +2,20 @@
   'use strict';
   const BASE = 'https://gamcore.com';
   const feeds = {
-    popular: '/best', games: '/games', html: '/html_games', flash: '/flash',
+    latest: '/new', popular: '/best', games: '/games', html: '/html_games', flash: '/flash',
     chinese: '/chinese', hentai: '/hentai_games', rpg: '/rpg_maker',
   };
+  const orders = [
+    {value: 'best', label: '推荐'},
+    {value: 'popular', label: '热门'},
+    {value: 'top_rated', label: '评分'},
+    {value: 'top_favourites', label: '收藏'},
+    {value: 'best_this_week', label: '本周推荐'},
+    {value: 'popular_this_week', label: '本周热门'},
+    {value: 'top_rated_this_week', label: '本周评分'},
+    {value: 'top_favourites_this_week', label: '本周收藏'},
+    {value: 'last_rated', label: '最近评分'},
+  ];
   const fail = () => Park.error('PARSE', '加载失败');
   function pageOf(value) {
     const page = Number(value || 1);
@@ -56,7 +67,7 @@
     return {items: rows, page, hasNext};
   }
   Park.register({
-    key: 'gamcore', name: 'Gamcore', version: '0.0.3', minAppVersion: '0.13.0',
+    key: 'gamcore', name: 'Gamcore', version: '0.0.4', minAppVersion: '0.13.0',
     type: 'game', category: 'onlineGame', color: '#F5681B',
     description: '在线 HTML 与 Flash 游戏，支持分类和搜索', homepage: BASE, language: 'multi',
     domains: ['gamcore.com'], network: {mode: 'auto', vpnHint: true},
@@ -64,7 +75,8 @@
     idPattern: '^([a-z0-9_]+)$', idExample: 'orbeffect',
     defaultFeed: 'popular',
     feeds: [
-      {key: 'popular', label: '热门'}, {key: 'games', label: '全部'},
+      {key: 'popular', label: '热门', options: [{key: 'sort', label: '排序', default: 'best', values: orders}]},
+      {key: 'latest', label: '最新'}, {key: 'games', label: '全部'},
       {key: 'html', label: 'HTML'}, {key: 'flash', label: 'Flash'},
       {key: 'chinese', label: '中文'}, {key: 'hentai', label: 'Hentai'},
       {key: 'rpg', label: 'RPG Maker'},
@@ -83,10 +95,12 @@
       if (!siteUrl(response.url || url)) throw fail();
       return Park.html.parse(response.body);
     },
-    async feed(key, {page = 1} = {}) {
+    async feed(key, {page = 1, options = {}} = {}) {
       page = pageOf(page);
       if (!Object.hasOwn(feeds, key)) throw Park.error('CONFIG', '访问受限');
-      const url = new URL(feeds[key], BASE);
+      const order = options.sort || 'best';
+      if (key === 'popular' && !orders.some(v => v.value === order)) throw Park.error('CONFIG', '筛选参数无效');
+      const url = new URL(key === 'popular' ? '/' + order : feeds[key], BASE);
       if (page > 1) url.searchParams.set('page', page);
       return results(await this.document(url.href), page);
     },

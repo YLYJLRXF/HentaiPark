@@ -62,7 +62,7 @@
     return {items: rows, page, hasNext: next};
   }
   Park.register({
-    key: 'itchio', name: 'itch.io', version: '0.0.5', minAppVersion: '0.13.2',
+    key: 'itchio', name: 'itch.io', version: '0.0.6', minAppVersion: '0.13.2',
     type: 'game', category: 'onlineGame', color: '#FA5C5C',
     description: '独立网页游戏，支持语言和标签浏览', homepage: BASE, language: 'multi',
     domains: ['itch.io'], network: {mode: 'auto', vpnHint: true, confirmation: {
@@ -80,7 +80,15 @@
       },
     }},
     linkPatterns: ['https?://([a-z0-9-]+\\.itch\\.io/[a-z0-9-]+)'],
-    defaultFeed: 'popular', feeds: [{key: 'popular', label: '热门', options}],
+    defaultFeed: 'popular', feeds: [
+      {key: 'popular', label: '热门', options},
+      {key: 'html5', label: 'HTML5', options: [options[0], {key: 'sort', label: '排序', default: '', values: [
+        {value: '', label: '默认'},
+        {value: 'new-and-popular', label: '近期热门'},
+        {value: 'top-rated', label: '评分'},
+        {value: 'newest', label: '最新'},
+      ]}]},
+    ],
     searchFilters: [
       {key: 'author', label: '作者', type: 'text', default: ''},
       {key: 'genre', label: '类型', default: '', values: [
@@ -115,8 +123,10 @@
     },
     async feed(key, {page = 1, options: selected = {}} = {}) {
       page = pageOf(page);
-      if (key !== 'popular' || !['', 'zh', 'en'].includes(selected.language || '') || !['', 'adult', 'hentai', 'eroge'].includes(selected.tag || '')) throw Park.error('CONFIG', '访问受限');
-      let path = '/games/html5' + (selected.language ? '/lang-' + selected.language : '') + '/nsfw';
+      if (!['html5', 'popular'].includes(key) || (key === 'html5' && selected.tag) || !['', 'zh', 'en'].includes(selected.language || '') || !['', 'adult', 'hentai', 'eroge'].includes(selected.tag || '')) throw Park.error('CONFIG', '访问受限');
+      const sort = key === 'html5' ? selected.sort || '' : '';
+      if (!['', 'new-and-popular', 'top-rated', 'newest'].includes(sort)) throw Park.error('CONFIG', '访问受限');
+      let path = '/games/' + (sort ? sort + '/' : '') + 'html5' + (selected.language ? '/lang-' + selected.language : '') + (key === 'popular' ? '/nsfw' : '');
       if (selected.tag) path += '/tag-' + selected.tag;
       const url = new URL(path, BASE);
       if (page > 1) url.searchParams.set('page', page);

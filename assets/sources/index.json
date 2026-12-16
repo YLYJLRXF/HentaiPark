@@ -884,7 +884,7 @@
     {
       "key": "itchio",
       "name": "itch.io",
-      "version": "0.0.5",
+      "version": "0.0.6",
       "type": "game",
       "category": "onlineGame",
       "file": "itchio.js",
@@ -894,7 +894,7 @@
     {
       "key": "gamcore",
       "name": "Gamcore",
-      "version": "0.0.3",
+      "version": "0.0.4",
       "type": "game",
       "category": "onlineGame",
       "file": "gamcore.js",
