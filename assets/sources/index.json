@@ -96,7 +96,7 @@
     {
       "key": "eroasmr",
       "name": "EroASMR",
-      "version": "0.0.4",
+      "version": "0.0.5",
       "minAppVersion": "0.13.6",
       "type": "video",
       "category": "asmr",
@@ -156,7 +156,7 @@
     {
       "key": "pornpics",
       "name": "PornPics",
-      "version": "0.0.12",
+      "version": "0.0.13",
       "type": "comic",
       "category": "gallery",
       "file": "pornpics.js",
@@ -286,7 +286,7 @@
     {
       "key": "rule34video",
       "name": "Rule34Video",
-      "version": "0.0.12",
+      "version": "0.0.13",
       "type": "video",
       "category": "anime",
       "file": "rule34video.js",
@@ -356,7 +356,7 @@
     {
       "key": "pornhub",
       "name": "Pornhub",
-      "version": "0.0.14",
+      "version": "0.0.15",
       "type": "video",
       "category": "adult",
       "file": "pornhub.js",
@@ -366,7 +366,7 @@
     {
       "key": "xvideos",
       "name": "XVideos",
-      "version": "0.0.13",
+      "version": "0.0.14",
       "type": "video",
       "category": "adult",
       "file": "xvideos.js",
@@ -406,7 +406,7 @@
     {
       "key": "eporner",
       "name": "Eporner",
-      "version": "0.0.12",
+      "version": "0.0.13",
       "type": "video",
       "category": "adult",
       "file": "eporner.js",
