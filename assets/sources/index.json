@@ -186,7 +186,7 @@
     {
       "key": "danbooru",
       "name": "Danbooru",
-      "version": "0.0.9",
+      "version": "0.0.10",
       "type": "comic",
       "category": "illustration",
       "file": "danbooru.js",
@@ -196,7 +196,7 @@
     {
       "key": "yandere",
       "name": "yande.re",
-      "version": "0.0.11",
+      "version": "0.0.12",
       "type": "comic",
       "category": "illustration",
       "file": "yandere.js",
@@ -206,7 +206,7 @@
     {
       "key": "gelbooru",
       "name": "Gelbooru",
-      "version": "0.0.12",
+      "version": "0.0.13",
       "type": "comic",
       "category": "illustration",
       "file": "gelbooru.js",
@@ -386,7 +386,7 @@
     {
       "key": "porn91",
       "name": "91视频",
-      "version": "0.0.16",
+      "version": "0.0.17",
       "type": "video",
       "category": "adult",
       "file": "porn91.js",
@@ -576,7 +576,7 @@
     {
       "key": "koreanbj_recording",
       "name": "KoreanBJ.club 录播",
-      "version": "0.0.9",
+      "version": "0.0.10",
       "type": "video",
       "category": "recording",
       "file": "koreanbj_recording.js",
