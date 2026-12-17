@@ -9,7 +9,7 @@ Park.register({
     "ru": {"JAV 视频，支持推荐、热门、搜索与 HLS 播放": "Видео JAV с рекомендациями, популярными списками, поиском и воспроизведением HLS", "推荐列表暂不可用": "Рекомендации временно недоступны", "推荐配置暂不可用": "Настройки рекомендаций временно недоступны", "播放线路暂不可用": "Воспроизведение временно недоступно", "请刷新推荐列表后重试": "Обновите рекомендации и повторите попытку"},
     "ar": {"JAV 视频，支持推荐、热门、搜索与 HLS 播放": "مقاطع JAV مع توصيات وقوائم شائعة وبحث وتشغيل HLS", "推荐列表暂不可用": "التوصيات غير متاحة مؤقتًا", "推荐配置暂不可用": "إعدادات التوصيات غير متاحة مؤقتًا", "播放线路暂不可用": "التشغيل غير متاح مؤقتًا", "请刷新推荐列表后重试": "حدّث التوصيات وحاول مرة أخرى"},
   },
-  key: 'av123', name: '123AV', version: '0.0.15', minAppVersion: '0.13.6', type: 'video', category: 'jav', color: '#EF4444',
+  key: 'av123', name: '123AV', version: '0.0.16', minAppVersion: '0.13.6', type: 'video', category: 'jav', color: '#EF4444',
   description: 'JAV 视频，支持推荐、热门、搜索与 HLS 播放',
   homepage: 'https://123av.com', domains: ['123av.com', 'sadie-shop.site'], language: 'zh-Hans',
   network: {mode: 'browser', origin: 'https://123av.com', vpnHint: true},
@@ -19,7 +19,9 @@ Park.register({
   idPattern: '^[a-z0-9][a-z0-9_-]{1,120}$', idExample: 'ipzz-964',
   defaultFeed: 'recommended', feeds: [{key: 'recommended', label: '推荐'}, {key: 'hot', label: '热门'},
     {key: 'new', label: '最新上市'}, {key: 'recent', label: '最近更新'},
-    {key: 'categories', label: '分类', options: [{key: 'category', label: '分类', type: 'select', default: '', dynamic: true, values: []}]}],
+    {key: 'categories', label: '分类', options: [
+      {key: 'range', label: '分类范围', type: 'select', default: '0', dynamic: true, values: []},
+      {key: 'category', label: '分类', type: 'select', default: '', dynamic: true, dependsOn: ['range'], values: []}]}],
   searchHint: '搜索番号、作品名或演员',
   settings: [{key: 'quality', type: 'select', label: '默认清晰度', default: '1080', options: [
     {value: '1080', label: '1080P'}, {value: '720', label: '720P'}, {value: '480', label: '480P'}]}],
@@ -164,18 +166,30 @@ Park.register({
     if (!["relevant", "release_date", "recent", "hot", "today", "week", "month"].includes(sort)) throw Park.error('CONFIG', '筛选参数无效');
     return this.listing('/cn/search',req,{keyword,sort});
   },
-  async filterOptions(req) {
-    if (req.scope !== 'feed' || req.feed !== 'categories' || req.filter !== 'category') return [];
-    const doc = await this.getPage('/cn/genres'), options = [{value: '', label: '全部'}], seen = new Set();
+  async genreDirectory() {
+    if (this.genresCache?.expires > Date.now()) return this.genresCache.options;
+    const doc = await this.getPage('/cn/genres'), options = [], seen = new Set();
     for (const a of doc.querySelectorAll('a[href]')) {
       const m = /^\/cn\/genres\/([a-z0-9-]{1,100})$/.exec(a.getAttribute('href') || '');
       const label = Park.html.text(a).replace(/\s+[\d,]+$/, '');
       if (!m || !label || seen.has(m[1])) continue;
       seen.add(m[1]); options.push({value: m[1], label});
-      if (options.length >= 500) break;
+      if (options.length > 50000) throw Park.error('PARSE', '分类列表解析失败');
     }
     if (!seen.size) throw Park.error('PARSE', '未找到分类');
+    this.genresCache = {options, expires: Date.now() + 120000};
     return options;
+  },
+  async filterOptions(req) {
+    if (req.scope !== 'feed' || req.feed !== 'categories' || !['range', 'category'].includes(req.filter)) return [];
+    const options = await this.genreDirectory(), size = 100;
+    const groups = Array.from({length: Math.ceil(options.length / size)}, (_, i) => ({
+      value: String(i), label: (i * size + 1) + ' – ' + Math.min(options.length, (i + 1) * size)
+    }));
+    if (req.filter === 'range') return groups;
+    const index = groups.findIndex(g => g.value === req.values?.range);
+    if (index < 0) throw Park.error('CONFIG', '分类无效');
+    return [{value: '', label: '全部'}, ...options.slice(index * size, (index + 1) * size)];
   },
   episodes(doc) {
     const node=doc.querySelector('.watch__main[x-data]');
