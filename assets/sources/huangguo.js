@@ -15,7 +15,7 @@ Park.register({
   },
   key: 'huangguo',
   name: '黄果短剧',
-  version: '0.0.17', minAppVersion: '0.13.6',
+  version: '0.0.19', minAppVersion: '0.13.6',
   type: 'video',
   category: 'aiDrama',
   color: '#F2AD24',
@@ -67,7 +67,7 @@ Park.register({
   COVER_ASPECT: 374 / 420,
   mirrorOrigins: [
     'https://huangguoai.io', 'https://huangguodrama.io',
-    'https://f17d8.gcnvuvpqf.cc', 'https://xr6w.gcnvuvpqf.cc', 'https://huangguoai.com',
+    'https://f17d8.gcnvuvpqf.cc', 'https://xr6w.gcnvuvpqf.cc',
   ],
   _resolver: null,
   _ensureResolver() {
@@ -118,8 +118,7 @@ Park.register({
 
   async request(path, params) {
     const {response: res} = await this._ensureResolver().request(this, path, {
-      method: 'GET', params, timeout: 20000,
-      headers: { Referer: this._ensureResolver().current(this) + '/', 'Cache-Control': 'no-cache' },
+      method: 'GET', params, timeout: 20000, headers: { 'Cache-Control': 'no-cache' },
     });
     if (res.status === 401) throw Park.error('LOGIN_REQUIRED', '黄果短剧需要登录后访问');
     if (res.status === 403) throw Park.error('BLOCKED', '黄果短剧访问受限');

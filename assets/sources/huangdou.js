@@ -9,7 +9,7 @@ Park.register({
     "ru": {"高分推荐": "С высоким рейтингом", "黄豆短剧": "Короткие сериалы Huangdou"},
     "ar": {"高分推荐": "الأعلى تقييمًا", "黄豆短剧": "مسلسلات Huangdou القصيرة"},
   },
-  key: 'huangdou', name: '黄豆短剧', version: '0.0.14', minAppVersion: '0.13.6',
+  key: 'huangdou', name: '黄豆短剧', version: '0.0.16', minAppVersion: '0.13.6',
   type: 'video', category: 'aiDrama', color: '#FFC857',
   description: 'AI短剧与漫剧，支持分类、排行、搜索和分集播放',
   homepage: 'https://aihuangdou.com',
@@ -49,7 +49,6 @@ Park.register({
   mirrorOrigins: [
     'https://a0de7.sezbfidww.cc', 'https://drby.sezbfidww.cc', 'https://grnqo.sezbfidww.cc',
     'https://thu.fqbsvqpl.cc', 'https://pku.mcdkghtu.cc', 'https://fdu.mtgmgdcw.cc',
-    'https://aihuangdou.com',
   ],
   _resolver: null,
   _ensureResolver() {
@@ -87,8 +86,7 @@ Park.register({
   },
   async document(path, params) {
     const {response: res} = await this._ensureResolver().request(this, path, {
-      method: 'GET', params, timeout: 20000,
-      headers: { Referer: this._ensureResolver().current(this) + '/', 'Cache-Control': 'no-cache' },
+      method: 'GET', params, timeout: 20000, headers: { 'Cache-Control': 'no-cache' },
     });
     if (res.status === 401) throw Park.error('LOGIN_REQUIRED', 'AI短剧需要登录后访问');
     if (res.status === 403) throw Park.error('BLOCKED', '访问受限');

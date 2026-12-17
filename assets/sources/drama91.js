@@ -9,7 +9,7 @@ Park.register({
     "ru": {"91短剧": "Короткие сериалы 91", "AI短剧、漫剧与视频，支持推荐、分类、搜索和分集播放": "ИИ-мини-драмы, анимированные комиксы и видео с рекомендациями, категориями, поиском и просмотром по сериям", "成人漫剧": "Анимированные комиксы для взрослых", "成人短剧": "Короткие сериалы для взрослых", "真人剧": "Игровые сериалы"},
     "ar": {"91短剧": "مسلسلات 91 القصيرة", "AI短剧、漫剧与视频，支持推荐、分类、搜索和分集播放": "دراما قصيرة بالذكاء الاصطناعي وقصص مصورة متحركة وفيديوهات، مع توصيات وتصنيفات وبحث وتشغيل الحلقات", "成人漫剧": "قصص مصورة متحركة للبالغين", "成人短剧": "مسلسلات قصيرة للبالغين", "真人剧": "مسلسلات تمثيلية"},
   },
-  key: 'drama91', name: '91短剧', version: '0.0.14', minAppVersion: '0.13.6',
+  key: 'drama91', name: '91短剧', version: '0.0.15', minAppVersion: '0.13.6',
   type: 'video', category: 'aiDrama', color: '#E6C87A',
   description: 'AI短剧、漫剧与视频，支持推荐、分类、搜索和分集播放',
   homepage: 'https://91crdjai.com',
@@ -81,8 +81,7 @@ Park.register({
   },
   async document(path, params) {
     const {response: res} = await this._ensureResolver().request(this, path, {
-      method: 'GET', params, timeout: 20000,
-      headers: { Referer: this._ensureResolver().current(this) + '/', 'Cache-Control': 'no-cache' },
+      method: 'GET', params, timeout: 20000, headers: { 'Cache-Control': 'no-cache' },
     });
     if (res.status === 401) throw Park.error('LOGIN_REQUIRED', 'AI短剧需要登录后访问');
     if (res.status === 403) throw Park.error('BLOCKED', '访问受限');
