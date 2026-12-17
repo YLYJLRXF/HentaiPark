@@ -44,6 +44,8 @@ When you sign in to PicACG (哔咔漫画) manually, the app keeps a session toke
 | Game resources | KUN Galgame · GalgameX · 次元茶馆 · Shuishi Games |
 | Online games | itch.io · Gamcore |
 
+CamwhoresBay offers latest, most viewed, top rated, categories, tags and playlists. Rankings cover today, this week, this month or all time.
+
 xHamster and KoreanBJ.club recordings use native playback first. For formats supported only by the site player, the app opens the playback page. In-app downloads are unavailable during web playback.
 
 Shuishi Games supports editor picks, resource updates, tag filters and game search. Resource links open the original download page, where users complete the math challenge and Turnstile (when enabled). The app does not resolve or store temporary file URLs.
